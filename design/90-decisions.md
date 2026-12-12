@@ -4,6 +4,36 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-12 — Existing TypeScript campaigns are converted by a script in each campaign's repository
+
+Context: Premise 2 converts each hand-written campaign once with the engine's `toPortable`; something has to call it.
+
+Chosen: A short one-off script in each campaign's own repository. The engine's CLI is unchanged.
+
+Rejected: An `export` command in the engine's `game-engine` CLI, which would be reusable but needs a GameEngine contract amendment and slice for a conversion each campaign runs once.
+
+---
+
+### 2026-12-12 — Included campaigns are found in the including campaign's folder
+
+Context: A story-graph campaign with `includes` cannot be checked or played without the campaigns it includes, and the portable format names them only by id and version.
+
+Chosen: `files` looks for each one as a portable file in the same folder whose `campaign.id` and `campaign.version` match. A missing, ambiguous or invalid one is an `include` error, which blocks the later checks and playtesting.
+
+Rejected: Not supporting includes in v1, which leaves composed campaigns uncheckable. A content folder set in Studio's settings, which adds a setting every author must get right before anything works.
+
+---
+
+### 2026-12-12 — v1 ships unsigned for Windows, Linux and macOS
+
+Context: Studio's first author is its developer; writers who don't code come later. Signing costs money every year on Windows and macOS, and macOS cannot auto-update an unsigned app.
+
+Chosen: An NSIS installer for Windows x64, an AppImage for Linux x64 and a universal DMG for macOS, each built on its own CI runner. No signing; the macOS build is ad-hoc signed only. Windows and Linux auto-update; macOS shows that a new version exists and links to it.
+
+Rejected: Windows only, which the user declined in favour of all three. A Windows certificate or signing service now, a cost to revisit before Studio goes to writers. An Apple Developer ID with notarisation, the same. Dropping macOS until it can be signed.
+
+---
+
 ### 2026-12-12 — An invalid campaign can be saved; only playtesting requires it to pass
 
 Context: Authors build campaigns over many sessions, and a half-written campaign fails the engine's checks.
@@ -96,9 +126,6 @@ Rejected: A Studio format of its own, which would need a second converter and a 
 
 ## Open
 
-- Which platforms v1 ships for. Windows x64 is assumed first; macOS needs an Apple Developer ID and notarisation.
-- Windows code signing: a certificate or signing service, or unsigned with the SmartScreen warning.
-- Where included campaigns (story-graph `includes`) are found on disk. Assumed: as portable files in the same folder.
-- How the user's own TypeScript campaigns are converted: a script in each campaign's repository, or an `export` command in the engine's CLI.
 - The AI assistant's provider and dependency, deferred to its own design.
 - The balancing tools' criteria, deferred to their own design.
+- Signing on Windows and macOS, to revisit before Studio is handed to writers who don't code.

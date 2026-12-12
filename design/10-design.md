@@ -85,9 +85,9 @@ unreadable or names a node that no longer exists, Studio lays the graph out auto
 carries on.
 
 **Findings.** Derived, and keyed to the `revision` they were computed for. Each finding has a
-source stage (`parse`, `schema`, `engine`, `reachability` or `internal`), a severity (`error` or
-`warning`), the engine's reason code where there is one, a message, and a location in the
-document where one can be resolved. Findings for an older revision are replaced, never merged.
+source stage (`parse`, `schema`, `include`, `engine`, `reachability` or `internal`), a severity
+(`error` or `warning`), the engine's reason code where there is one, a message, and a location in
+the document where one can be resolved. Findings for an older revision are replaced, never merged.
 
 **Playtest.** One per window at most, started from a single revision whose findings hold no
 errors. It wraps the engine's `createPlaytest` and its `TextClient`. An edit after the playtest
@@ -108,7 +108,7 @@ needed to open a campaign.
 | `document` | each window | The open campaign: document, history, revisions, edits, key allocation, projections | the engine package's types only (type imports) | `OpenCampaign`, `applyEdit`, `undo`, `redo`, projections |
 | `ui` | each window | Views: graph canvas, forms, findings panel, playtest pane, menus' window side | `document`, `bridge` types | nothing; it is the top |
 | `bridge` | preload and main | The only channel between a window and the main process: typed requests, replies and events | nothing | `StudioApi` (window side), the channel definitions (main side) |
-| `files` | main | Reading and writing campaign, layout, recovery and settings files; watching the open file | Node's file system | `openCampaignFile`, `saveCampaignFile`, layout, recovery and settings functions |
+| `files` | main | Reading and writing campaign, layout, recovery and settings files; watching the open file | Node's file system | `openCampaignFile`, `saveCampaignFile`, `findIncludedCampaigns`, layout, recovery and settings functions |
 | `engine-host` | its own background process | Running checks and playtests | the engine package, the JSON Schema validator, the vendored campaign schema | `check`, `startPlaytest`, `playtestAct`, `stopPlaytest` |
 | `shell` | main | App lifecycle, windows, native menus and dialogs, one instance per machine, updates, routing `bridge` calls | `files`, `engine-host` (it starts the process), `bridge` | nothing; it is the top on the main side |
 
@@ -139,11 +139,17 @@ dragging it onto the window.
 1. `ui` turns the change into an `Edit`. `document` applies it, records the inverse and raises
    `revision`; the projections are rebuilt and the view redraws at once.
 2. Checking runs after 300 ms with no further edit. The window sends the document and its
-   revision to `engine-host`.
+   revision to `shell`. If the campaign is a story-graph with `includes`, `shell` asks `files` to
+   find each included campaign: a portable file in the same folder whose `campaign.id` and
+   `campaign.version` match the include's reference. `shell` then sends the document, its
+   revision and the included documents it found to `engine-host`.
 3. `engine-host` runs the stages in order, each only if the one before produced no error:
    - `schema`, the vendored campaign schema;
-   - `engine`: `fromPortable`, then `buildValidatedContentRegistry` with the engine's three kinds,
-     which returns the Tier 1 and Tier 2 errors and warnings;
+   - `include`: one error for each included campaign that was not found, or that fails the
+     schema;
+   - `engine`: `fromPortable` on the campaign and on each included campaign, then
+     `buildValidatedContentRegistry` with all of them and the engine's three kinds, which returns
+     the Tier 1 and Tier 2 errors and warnings;
    - `reachability`, for story-graph only: `checkCampaignReachability`, the Tier 3 check.
 4. The findings come back tagged with the revision. The window shows them only if that revision
    is still current. Each finding with a location links to its node, row or field.
@@ -162,8 +168,9 @@ does not pass.
 
 **Playtesting.** The author starts a playtest; this needs the current revision's findings to hold
 no errors.
-1. `engine-host` builds the campaign (`fromPortable`), then calls `createPlaytest` and starts a
-   session through its `TextClient`.
+1. `engine-host` builds the campaign and the included campaigns of the checked revision
+   (`fromPortable`), then calls `createPlaytest` with all of them and starts a session through its
+   `TextClient`.
 2. The playtest pane shows the scene and its actions. Choosing an action calls `submitAction`,
    and the new scene comes back.
 3. An edit marks the playtest stale. Restarting it begins a new playtest from the current
@@ -174,7 +181,8 @@ check: one start node, one ending, a catalog entry and their strings. The author
 through forms. The file is written at the first save.
 
 **Converting a TypeScript campaign** is not a Studio path (premise 2). It is a one-off script in
-the campaign's own repository that calls the engine's `toPortable`. Studio's own tests make their
+the campaign's own repository that calls the engine's `toPortable`; the engine's CLI gains no
+export command. Studio's own tests make their
 portable fixtures this way from the campaign builders the engine package exports. That gives one
 campaign of each kind for the "open, edit, save, play" criterion.
 
@@ -183,15 +191,25 @@ campaign of each kind for the "open, edit, save, play" criterion.
 - **Channel:** GitHub Releases on `The-Running-Dev/SubZeroDev.Studio`. Each release is built by
   CI from a version tag and carries the installer and the update metadata. Packaging is
   electron-builder; updates are electron-updater against the same releases.
-- **First install:** download the installer from the latest release and run it. Until the build
-  is code-signed, Windows SmartScreen warns about an unknown publisher.
-- **Upgrade:** on start, Studio checks the releases in the background. A newer version downloads
-  quietly and installs when Studio quits. An open session is never interrupted.
+- **Platforms:** Windows x64 (an NSIS installer), Linux x64 (an AppImage) and macOS (a DMG,
+  universal for Apple silicon and Intel). One CI job per platform builds on that platform's own
+  runner.
+- **Signing:** none in v1. The macOS build is ad-hoc signed only, which Apple silicon needs to
+  run it at all; it is not notarised.
+- **First install:** download the installer for your platform from the latest release and run it.
+  - Windows: SmartScreen warns about an unknown publisher; choose "Run anyway".
+  - macOS: Gatekeeper blocks the first launch; allow it once in System Settings, Privacy &
+    Security.
+  - Linux: mark the AppImage executable and run it.
+- **Upgrade:** on start, Studio checks the releases in the background.
+  - Windows and Linux: a newer version downloads quietly and installs when Studio quits.
+  - macOS: automatic install needs a signed app, so Studio shows that a newer version exists and
+    links to its release; the author downloads and replaces the app by hand.
+  - An open session is never interrupted.
 - **Engine and schema versions:** each Studio release pins one version of
   `@the-running-dev/game-engine` and vendors the matching ServiceContract campaign schema. A
   build check fails when the schema's `$comment` names a different engine version from the one
   pinned. Picking up a new engine means releasing Studio again.
-- **Platforms:** Windows x64 first. Which other platforms v1 ships for is an open question.
 
 ## Failure modes
 
@@ -201,6 +219,7 @@ campaign of each kind for the "open, edit, save, play" criterion.
 | Open | Not JSON | Parse error | Nothing opens for editing | The parse error, line and column | Nothing |
 | Open | Fails the schema, including `formatVersion` 1 or a newer engine's fields | Schema check | Nothing opens for editing | Each schema finding with its JSON path; for format 1, that the file predates format 2 | Nothing |
 | Open | Layout sidecar missing or bad | Read or parse error | Automatic layout | A warning in the findings panel | Old sidecar untouched until the next save |
+| Check | An included campaign is missing from the folder, or fails the schema | `files` finds no match, or the `include` stage | One `include` error per included campaign; later stages do not run | Which included campaign, by id and version, and why | Nothing |
 | Check | `fromPortable` or the engine throws | Exception in `engine-host` | That revision gets one `internal` finding; the rest of Studio carries on | "The engine could not read this campaign" and the exception message | Document unchanged |
 | Check | Reachability search hits its cap | `bounded: true` in the report | Affected endings and choices are reported as unknown, not as failures | "Not proven either way" | Nothing |
 | Check | `engine-host` process dies | Process exit event | `shell` starts a new one and re-sends the current revision once; a second death in one minute stops checking for that window | Findings marked "checks are not running", with a retry button | Document unchanged |
@@ -275,13 +294,10 @@ author asking, except the single automatic restart of `engine-host`.
 
 ## Open questions
 
-1. **Which platforms does v1 ship for?** Windows x64 is assumed first. macOS needs an Apple
-   Developer ID and notarisation; Linux (AppImage) costs little.
-2. **Code signing on Windows.** Buy a certificate (or use a signing service), or ship unsigned
-   and accept the SmartScreen warning?
-3. **Campaigns that include modules** (story-graph `includes`). Their checks need the included
-   campaigns. The design assumes Studio looks for each included campaign, by id and version, as a
-   portable file in the same folder, and reports a missing one as a finding that blocks
-   playtesting. Is that how your campaigns are laid out on disk?
-4. **Converting your own TypeScript campaigns.** A script in each campaign's repository calling
-   `toPortable`, or an `export` command added to the engine's CLI (a GameEngine change)?
+None. The four left open when this design merged were answered on 2026-12-12 and are recorded in
+[the decision log](90-decisions.md): the platforms and signing (*Distribution*), included
+campaigns found in the same folder (*Control flow*), and a conversion script per campaign
+repository.
+
+The AI assistant's provider and the balancing tools' criteria stay open in the decision log; they
+belong to those tools' own designs, not this one.
