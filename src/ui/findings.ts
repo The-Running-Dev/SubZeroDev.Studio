@@ -1,0 +1,54 @@
+// Pure presentation helpers for the findings window: no DOM, so they are unit-tested under Node.
+import type { FileError, Finding, StudioError } from "../shared/contract.js";
+
+/**
+ * True when the schema rejected the document's `formatVersion` because it is below 2. The schema
+ * check appends the value it found to a `const` failure, which is how a format-1 file is told
+ * apart from one with no version at all.
+ */
+export function predatesFormat2(findings: readonly Finding[]): boolean {
+  return findings.some((finding) => {
+    if (finding.stage !== "schema" || finding.code !== "const" || finding.location?.pointer !== "/formatVersion") return false;
+    const found = /\(found (-?\d+(?:\.\d+)?)\)$/.exec(finding.message);
+    return found !== null && Number(found[1]) < 2;
+  });
+}
+
+export function describeFileError(error: FileError): string {
+  switch (error.kind) {
+    case "not-found":
+      return `${error.path} was not found.`;
+    case "access-denied":
+      return `Studio may not read ${error.path}.`;
+    case "busy":
+      return `${error.path} is in use by another program.`;
+    case "not-json":
+      return `${error.path} is not JSON: line ${error.line}, column ${error.column}: ${error.message}`;
+    case "changed-on-disk":
+      return `${error.path} changed on disk.`;
+    case "no-space":
+      return `There is no space left to write ${error.path}.`;
+    case "io":
+      return `${error.path} could not be read (${error.code}).`;
+  }
+}
+
+/** The headline for a failed open. A format-1 file is named as such, as the design's failure table asks. */
+export function describeStudioError(error: StudioError): string {
+  switch (error.kind) {
+    case "file":
+      return describeFileError(error.error);
+    case "not-a-campaign":
+      return predatesFormat2(error.findings)
+        ? "This file predates campaign format 2. Studio opens format 2 campaigns only."
+        : "This file is not a campaign Studio can open.";
+    case "already-open":
+      return `${error.path} is already open in another window.`;
+  }
+}
+
+export function countBySeverity(findings: readonly Finding[]): { errors: number; warnings: number } {
+  let errors = 0;
+  for (const finding of findings) if (finding.severity === "error") errors++;
+  return { errors, warnings: findings.length - errors };
+}

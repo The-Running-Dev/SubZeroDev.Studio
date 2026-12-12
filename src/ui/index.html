@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>SubZeroDev Studio</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <header>
+      <button id="open" type="button">Open campaign…</button>
+    </header>
+    <main>
+      <p id="status" data-state="idle" role="status">Open a campaign file to check it.</p>
+      <ul id="findings" aria-label="Findings"></ul>
+    </main>
+  </body>
+</html>
