@@ -1,0 +1,393 @@
+# Contract — SubZeroDev.Studio
+
+What every module of [the design](10-design.md) promises. Types named `Portable*`,
+`ValidationError`, `CampaignCheckReport`, `Scene`, `SessionActionResult` and `ActionParams` are
+the engine package's own (`@the-running-dev/game-engine`, the version Studio's release pins),
+imported, never redeclared.
+
+## Invariants
+
+Each one names the module that keeps it, and each can be checked by an assertion.
+
+1. **Round trip.** Opening a campaign file and saving it with no edits writes a file whose
+   `digestPortableCampaign` equals the original's. — `files`
+2. **No foreign fields.** Every document `files` writes is one `engine-host` passed through the
+   schema stage when it was opened, changed only by `Edit`s; Studio adds no field the schema does
+   not define. — `document`
+3. **One way to change.** `OpenCampaign.document` changes only through `applyEdit`, `undo` and
+   `redo`. — `document`
+4. **Undo is exact.** For any edit `e` applied at revision `r`, `undo` restores a document
+   deep-equal to revision `r`'s, and `redo` restores the one after `e`. — `document`
+5. **One revision, one document.** Two states with the same `revision` in one window are
+   deep-equal; a revision number is never given to a second state. — `document`
+6. **Dirty is exact.** `dirty` is true exactly when `revision !== savedRevision`. — `document`
+7. **Text and key travel together.** After every edit, every `LocKey` the campaign body or
+   catalog references has an entry in `strings`, and every entry in `strings` that Studio
+   allocated is referenced. Keys Studio did not allocate are never deleted. — `document`
+8. **Keys are stable.** An allocated key is never renamed. — `document`
+9. **Findings match their revision.** A window shows only findings whose `revision` equals its
+   current `revision`. — `ui`
+10. **Stages are gated.** `engine-host` returns findings from a stage only if every earlier stage
+    returned no `error`. `reachability` runs only for `kindId: "story-graph"`. — `engine-host`
+11. **No rule of Studio's own.** Every `error` finding comes from the JSON parser, the schema
+    validator, or an engine function. — `engine-host`
+12. **Playtests need a clean revision.** `startPlaytest` is called only for a revision whose
+    findings contain no `error`. — `shell`
+13. **Saves are atomic.** After `saveCampaignFile` returns or throws, the file at the target path
+    is either the complete old content or the complete new content. — `files`
+14. **One window per file.** No two windows hold the same normalised path. — `shell`
+15. **Windows have no Node.** A window reaches the file system and the engine only through
+    `StudioApi`. — `bridge`
+
+## Public surface
+
+Signatures only. Each block is one module's exported surface.
+
+### `document`
+
+```ts
+type Revision = number;
+
+type PatchOperation =
+  | { readonly op: "add"; readonly path: string; readonly value: unknown }
+  | { readonly op: "remove"; readonly path: string }
+  | { readonly op: "replace"; readonly path: string; readonly value: unknown };
+
+interface Edit {
+  readonly label: string;
+  readonly operations: readonly PatchOperation[];
+}
+
+interface OpenCampaign {
+  readonly path: string | null;          // null until a new campaign is first saved
+  readonly document: PortableCampaign;
+  readonly revision: Revision;
+  readonly savedRevision: Revision | null;
+  readonly diskDigest: string | null;
+  readonly dirty: boolean;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly undoLabel: string | null;
+  readonly redoLabel: string | null;
+}
+
+function openCampaign(path: string, document: PortableCampaign, diskDigest: string): OpenCampaign;
+function newStoryGraphCampaign(id: string, title: string): OpenCampaign;
+function applyEdit(campaign: OpenCampaign, edit: Edit): Result<OpenCampaign, DocumentError>;
+function undo(campaign: OpenCampaign): OpenCampaign;
+function redo(campaign: OpenCampaign): OpenCampaign;
+function markSaved(campaign: OpenCampaign, path: string, diskDigest: string): OpenCampaign;
+
+function allocateKey(document: PortableCampaign, entityId: string, field: string): LocKey;
+function setText(document: PortableCampaign, at: string, text: string): Edit;
+
+type GraphKind = "story" | "world" | "event-chain";
+interface GraphNode { readonly id: string; readonly label: string; readonly at: string }
+interface GraphEdge { readonly from: string; readonly to: string; readonly label: string; readonly at: string }
+interface GraphProjection {
+  readonly kind: GraphKind;
+  readonly graphId: string;
+  readonly nodes: readonly GraphNode[];
+  readonly edges: readonly GraphEdge[];
+}
+interface TableProjection {
+  readonly tableId: string;
+  readonly at: string;
+  readonly rowIds: readonly string[];
+}
+
+function graphs(document: PortableCampaign): readonly GraphProjection[];
+function tables(document: PortableCampaign): readonly TableProjection[];
+function locate(document: PortableCampaign, enginePath: string): Location | null;
+```
+
+`at` and `Location.pointer` are JSON Pointers into the document.
+
+### Shared result and finding types
+
+```ts
+type Result<T, E> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: E };
+
+type FindingStage = "parse" | "schema" | "engine" | "reachability" | "internal";
+
+interface Location {
+  readonly pointer: string;             // JSON Pointer into the document
+  readonly graphId?: string;
+  readonly nodeId?: string;
+  readonly tableId?: string;
+  readonly rowId?: string;
+}
+
+interface Finding {
+  readonly stage: FindingStage;
+  readonly severity: "error" | "warning";
+  readonly code: string | null;          // the engine's ReasonCode, the schema keyword, or null
+  readonly message: string;
+  readonly location: Location | null;
+}
+
+interface CheckResult {
+  readonly revision: Revision;
+  readonly findings: readonly Finding[];
+  readonly reachability: CampaignCheckReport | null;
+}
+```
+
+### `files`
+
+```ts
+interface LoadedFile {
+  readonly path: string;
+  readonly document: unknown;            // parsed JSON, not yet schema-checked
+  readonly digest: string | null;        // null when the parsed value is not a campaign
+}
+
+function openCampaignFile(path: string): Promise<Result<LoadedFile, FileError>>;
+function saveCampaignFile(
+  path: string,
+  document: PortableCampaign,
+  expectedDigest: string | null,
+): Promise<Result<{ readonly digest: string }, FileError>>;
+function readDigest(path: string): Promise<Result<string, FileError>>;
+function watchCampaignFile(path: string, onChange: () => void): { dispose(): void };
+
+function readLayout(campaignPath: string): Promise<Result<Layout, FileError>>;
+function writeLayout(campaignPath: string, layout: Layout): Promise<Result<void, FileError>>;
+
+function writeRecovery(key: string, campaignPath: string | null, document: PortableCampaign): Promise<Result<void, FileError>>;
+function listRecovery(): Promise<readonly RecoveryEntry[]>;
+function deleteRecovery(key: string): Promise<void>;
+
+function readSettings(): Promise<Settings>;
+function writeSettings(settings: Settings): Promise<Result<void, FileError>>;
+```
+
+### `engine-host`
+
+Runs in its own process; `shell` calls it through a typed request channel.
+
+```ts
+interface EngineHost {
+  check(windowId: string, revision: Revision, document: unknown): Promise<CheckResult>;
+  startPlaytest(windowId: string, revision: Revision, document: PortableCampaign, seed?: string):
+    Promise<Result<PlaytestView, PlaytestError>>;
+  playtestAct(windowId: string, actionId: string, params?: ActionParams):
+    Promise<Result<PlaytestView, PlaytestError>>;
+  stopPlaytest(windowId: string): Promise<void>;
+  readonly engineVersion: string;
+  readonly schemaEngineVersion: string;
+}
+
+interface PlaytestView {
+  readonly revision: Revision;
+  readonly seed: string;
+  readonly scene: Scene;
+  readonly text: string;                 // the TextClient's rendering
+  readonly last: SessionActionResult | null;
+}
+```
+
+`check` takes `unknown` because it is also the schema check that decides whether a file opens.
+
+### `bridge`: `StudioApi`
+
+The only object a window can call. Every method returns a `Result`; none throws across the
+bridge.
+
+```ts
+interface StudioApi {
+  openDialog(): Promise<Result<OpenedCampaign | null, StudioError>>;
+  openPath(path: string): Promise<Result<OpenedCampaign, StudioError>>;
+  save(document: PortableCampaign, revision: Revision, overwrite: boolean): Promise<Result<SavedCampaign, StudioError>>;
+  saveAs(document: PortableCampaign, revision: Revision): Promise<Result<SavedCampaign | null, StudioError>>;
+  reloadFromDisk(): Promise<Result<OpenedCampaign, StudioError>>;
+  check(document: PortableCampaign, revision: Revision): Promise<Result<CheckResult, StudioError>>;
+  startPlaytest(document: PortableCampaign, revision: Revision, seed?: string): Promise<Result<PlaytestView, StudioError>>;
+  playtestAct(actionId: string, params?: ActionParams): Promise<Result<PlaytestView, StudioError>>;
+  stopPlaytest(): Promise<void>;
+  writeLayout(layout: Layout): Promise<Result<void, StudioError>>;
+  writeRecovery(document: PortableCampaign): Promise<Result<void, StudioError>>;
+  onExternalChange(listener: (dirtyOnDisk: true) => void): () => void;
+  onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+}
+
+interface OpenedCampaign {
+  readonly path: string;
+  readonly document: PortableCampaign;
+  readonly digest: string;
+  readonly layout: Layout | null;
+  readonly recovery: RecoveryEntry | null;
+  readonly findings: CheckResult;
+}
+
+interface SavedCampaign { readonly path: string; readonly digest: string; readonly revision: Revision }
+
+type MenuCommand =
+  | "new-story-graph" | "open" | "save" | "save-as" | "undo" | "redo"
+  | "start-playtest" | "stop-playtest" | "close";
+```
+
+### `shell`
+
+`shell` exports nothing for other modules. Its behaviour is bound by invariants 12 and 14 and
+by the control flow in the design.
+
+## Persisted schemas
+
+### Campaign file — `<name>.campaign.json`
+
+The engine's `PortableCampaign`, format version 2, exactly as ServiceContract's
+`schemas/content-contract/v2/campaign.json` defines it, pinned to the ServiceContract commit
+that each Studio release vendors. Studio writes it as UTF-8 JSON with two-space indentation, keys
+in the order they were read (new keys appended), and a closing newline. Studio owns no part of
+this schema.
+
+### Layout sidecar — `<name>.studio.json`
+
+```ts
+interface Layout {
+  readonly studioLayout: 1;                       // this file's own format version
+  readonly campaignId: string;
+  readonly graphs: Readonly<Record<string /* graphId */, Readonly<Record<string /* nodeId */,
+    { readonly x: number; readonly y: number }>>>>;
+}
+```
+
+Unknown `studioLayout` versions, a different `campaignId`, or entries for nodes that no longer
+exist are ignored, never errors. Positions are in canvas units, not pixels.
+
+### Recovery copy — user-data `recovery/<key>.json`
+
+```ts
+interface RecoveryEntry {
+  readonly studioRecovery: 1;
+  readonly key: string;                   // stable per window: hash of the path, or a random id for unsaved campaigns
+  readonly campaignPath: string | null;
+  readonly writtenAt: string;             // ISO 8601, UTC
+  readonly document: PortableCampaign;
+}
+```
+
+### Settings — user-data `settings.json`
+
+```ts
+interface Settings {
+  readonly studioSettings: 1;
+  readonly recentFiles: readonly string[];  // most recent first, at most 10
+  readonly windowBounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+}
+```
+
+A missing or unreadable settings file gives the defaults: no recent files and default bounds.
+
+## Error semantics
+
+Errors are values. Each module returns a `Result` whose error is one of the tagged unions below;
+nothing throws across a module boundary. An exception inside `engine-host` becomes an `internal`
+`Finding` or `PlaytestError`, never a thrown error.
+
+### `document` — `DocumentError`
+
+```ts
+type DocumentError =
+  | { readonly kind: "path-not-found"; readonly path: string }
+  | { readonly kind: "type-mismatch"; readonly path: string; readonly expected: string };
+```
+
+| Error | Raised when | Retryable | Caller does |
+|---|---|---|---|
+| `path-not-found` | An operation's pointer does not exist, or its parent does not for `add` | No | Treat it as a defect in the view that built the edit: drop the edit, keep the document, report it |
+| `type-mismatch` | An operation would put a value where the document holds a different JSON type | No | The same |
+
+`applyEdit` is all-or-nothing: on any error, nothing of the edit is applied and `revision` does
+not change.
+
+### `files` — `FileError`
+
+```ts
+type FileError =
+  | { readonly kind: "not-found"; readonly path: string }
+  | { readonly kind: "access-denied"; readonly path: string }
+  | { readonly kind: "busy"; readonly path: string }
+  | { readonly kind: "not-json"; readonly path: string; readonly line: number; readonly column: number; readonly message: string }
+  | { readonly kind: "changed-on-disk"; readonly path: string; readonly diskDigest: string }
+  | { readonly kind: "no-space"; readonly path: string }
+  | { readonly kind: "io"; readonly path: string; readonly code: string };
+```
+
+| Error | Raised when | Retryable | Caller does |
+|---|---|---|---|
+| `not-found` | The file or its folder does not exist | No | Open: tell the author and drop it from recent files. Save: offer Save As |
+| `access-denied` | The OS refuses read or write | No | Tell the author; on save, offer Save As |
+| `busy` | Another program holds the file locked (Windows) | Yes, by the author | Tell the author; keep the window dirty |
+| `not-json` | The content does not parse | No | Show it as a `parse` finding; do not open for editing |
+| `changed-on-disk` | `expectedDigest` was given and the file's digest differs | Yes, after a choice | Ask: overwrite (save again with `expectedDigest` null) or reload |
+| `no-space` | The disk is full | Yes, by the author | Tell the author; keep the window dirty and the recovery copy |
+| `io` | Any other OS error, with its code | No | Show the code and path |
+
+Layout and recovery errors are logged and shown as a warning; they never block opening or
+saving the campaign.
+
+### `engine-host` — findings and `PlaytestError`
+
+`check` never fails: every problem is a `Finding`.
+
+| Finding stage | Produced when | Severity | Author does |
+|---|---|---|---|
+| `schema` | The schema validator rejects the document | error | Fix it; the file does not open for editing |
+| `engine` | `buildValidatedContentRegistry` returns errors or warnings | as the engine says | Fix the content at the location shown |
+| `reachability` | An ending is unreachable or a choice requirement can never hold | error; `unknown` verdicts when `bounded` are warnings | Fix the graph, or accept an unknown |
+| `internal` | `fromPortable` or an engine function throws | error | Report it; the exception message is in `message` |
+
+```ts
+type PlaytestError =
+  | { readonly kind: "not-valid"; readonly findings: readonly Finding[] }
+  | { readonly kind: "no-playtest" }
+  | { readonly kind: "action-refused"; readonly result: SessionActionResult }
+  | { readonly kind: "engine-failed"; readonly message: string }
+  | { readonly kind: "host-unavailable" };
+```
+
+| Error | Raised when | Retryable | Caller does |
+|---|---|---|---|
+| `not-valid` | `createPlaytest` returns `ok: false` | No | Show its findings |
+| `no-playtest` | `playtestAct` without a running playtest for that window | No | Start one |
+| `action-refused` | `submitAction` returns `ok: false` | No | Show the reasons; the playtest continues |
+| `engine-failed` | The engine throws during a playtest | No | End the playtest; show the message |
+| `host-unavailable` | The `engine-host` process is down | Yes, once automatically, then by the author | Show "checks are not running" with a retry |
+
+### `bridge` — `StudioError`
+
+```ts
+type StudioError =
+  | { readonly kind: "file"; readonly error: FileError }
+  | { readonly kind: "playtest"; readonly error: PlaytestError }
+  | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
+  | { readonly kind: "already-open"; readonly path: string };
+```
+
+| Error | Raised when | Retryable | Caller does |
+|---|---|---|---|
+| `file` | A `files` call failed | As the wrapped error | As the wrapped error |
+| `playtest` | An `engine-host` playtest call failed | As the wrapped error | As the wrapped error |
+| `not-a-campaign` | Opening a file whose parse or schema stage has errors | No | Show the findings in a read-only list |
+| `already-open` | Opening a path that another window holds | No | Nothing; `shell` has focused that window |
+
+## Unresolved
+
+The design does not yet determine these signatures:
+
+1. **Included campaigns** (open question 3). `check` and `startPlaytest` may need a parameter for
+   the included campaigns' documents, or `engine-host` may read them from the campaign's folder
+   itself. That changes `EngineHost.check`'s signature and adds a `FileError` case for a missing
+   include.
+2. **How `locate` maps an engine path.** `ValidationError.path` is an engine-internal path, not a
+   JSON Pointer into the portable document. Its grammar has to be read from the engine and pinned
+   by tests; a path that cannot be mapped gives a finding with `location: null`.
+3. **Simulation table descriptors.** `TableProjection` names a table by pointer; the form's
+   column types, enums and references come from the vendored schema. The shape of the
+   descriptor that the form generator reads is decided in `/plan`.
+4. **The balancing tools and the AI assistant.** Both are later tools. Their surfaces are not
+   designed here; the contract commits them only to `Edit` and `EngineHost`.
