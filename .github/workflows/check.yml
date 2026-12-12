@@ -1,8 +1,8 @@
 name: Check
 
-# Studio holds only its design documents so far. Every pull request is checked for whitespace
-# errors and for relative Markdown links whose target is missing or outside the repository,
-# until the editor's own build and tests join it.
+# Every pull request is checked for whitespace errors, for relative Markdown links whose target is
+# missing or outside the repository, and by the editor's typecheck, build and tests. The window
+# tests start Electron, so they run under a virtual display.
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
   check:
     name: Check
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -30,3 +30,22 @@ jobs:
       - name: Relative Markdown links
         shell: pwsh
         run: ./build/Test-MarkdownLink.ps1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # Ubuntu blocks the unprivileged user namespaces Electron's sandbox needs; the window tests
+      # run with the sandbox on, as the application does.
+      - name: Allow Electron's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test
+        run: xvfb-run -a npm test

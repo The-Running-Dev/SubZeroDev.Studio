@@ -1,0 +1,28 @@
+{
+  "name": "subzerodev-studio",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Desktop editor for SubZeroDev Game Engine campaigns.",
+  "type": "module",
+  "main": "dist/shell/index.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/clean.ts && tsc -p tsconfig.node.json && tsc -p tsconfig.ui.json && node scripts/copy-static.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.ui.json && tsc --noEmit -p tsconfig.test.json",
+    "check:schema": "node scripts/check-schema-version.ts",
+    "start": "npm run build && electron .",
+    "test": "npm run build && npm run check:schema && vitest run"
+  },
+  "dependencies": {
+    "@the-running-dev/game-engine": "file:vendor/the-running-dev-game-engine-0.19.0.tgz",
+    "ajv": "8.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "electron": "45.7.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

@@ -4,6 +4,56 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-12 — S1: Engine and reachability findings are worded the way the engine's own CLI words them
+
+Context: The window must show the same findings as `buildValidatedContentRegistry` and `checkCampaignReachability` (S1.1), and the engine returns issues and a reachability report, not sentences.
+
+Chosen: An engine issue reads `<code> at <path> <details as JSON>`, as the engine CLI's `describeValidationError` prints it, with the engine's own severity. A reachability ending or choice requirement that cannot hold is an error; one the bounded search could not settle is a warning that names the bound; neither has a code. Engine findings have no location until the contract's unresolved `locate` mapping is settled.
+
+Rejected: Rewording engine issues into prose per code, which drifts from the engine with every new code. Making an `unknown` reachability result an error, which would refuse Hollow Moon, whose `beacon-lit` ending lies past the 50,000-state bound.
+
+---
+
+### 2026-12-12 — S1: One engine host process serves every window, one check at a time
+
+Context: The design runs the engine in a background process and allows one request at a time per window. Hollow Moon's reachability search takes about 21 seconds.
+
+Chosen: A single Electron utility process that answers checks in order. Opening a file returns after the whole check, and the window shows that it is checking meanwhile. If the process exits, every waiting check ends in an `internal` finding; restarting it is left to a later slice.
+
+Rejected: A process per window, which spends a Node runtime per open file before more than one file can be open (S10). Returning from `openPath` before reachability finishes, which needs the progress events no S1 criterion asks for.
+
+---
+
+### 2026-12-12 — S1: The window tests drive the built application under Electron
+
+Context: S1.1, S1.2, S1.3 and S1.7 are about what the real window shows and how fast the main process answers while the engine host works.
+
+Chosen: Vitest for every test. The window test starts Electron on a probe script that runs the built application with the file dialog replaced by a queue of paths, reads the window through `executeJavaScript`, and prints one JSON report. CI runs it under `xvfb-run`. TypeScript 5.9, as the engine uses.
+
+Rejected: Playwright's Electron driver, a dependency whose Electron support is experimental, for one test. Testing only the main-process modules, which cannot show that the window has no Node or that the engine runs in another process.
+
+---
+
+### 2026-12-12 — S1: The engine package comes from a tarball kept in the repository
+
+Context: `@the-running-dev/game-engine` is published to GitHub Packages, which needs a token to install even a public package. Studio is a public repository.
+
+Chosen: `vendor/the-running-dev-game-engine-0.19.0.tgz`, packed from the published 0.19.0 and identical to the archive ServiceContract vendors; `vendor/README.md` records its hash. A test fails when the vendored schema names an engine other than the pinned one (S1.6).
+
+Rejected: Installing from GitHub Packages, which puts a token in every contributor's setup and in CI. A git dependency on GameEngine, which builds the engine on every install and pins a commit rather than a release.
+
+---
+
+### 2026-12-12 — S1: ajv checks campaigns against the vendored schema
+
+Context: The schema stage needs a JSON Schema 2020-12 validator, and invariant 11 lets only the parser, the validator and the engine produce error findings.
+
+Chosen: ajv 8 with the options the engine's own campaign-schema check (`cli/mcp/campaign-schema.js`) uses (`allErrors`, `strict: false`, no coercion, no defaults). A finding's code is ajv's keyword and its location the failing instance path; a failure repeated by several `anyOf` branches is shown once.
+
+Rejected: `@cfworker/json-schema` and other smaller validators, which the engine does not use, so the two could disagree on the same file. Validating with the engine alone, which reports a malformed file as one `fromPortable` exception rather than a finding per problem.
+
+---
+
 ### 2026-12-12 — Existing TypeScript campaigns are converted by a script in each campaign's repository
 
 Context: Premise 2 converts each hand-written campaign once with the engine's `toPortable`; something has to call it.

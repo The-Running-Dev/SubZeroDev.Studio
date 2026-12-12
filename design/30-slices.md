@@ -24,7 +24,7 @@ The form generator reads the vendored schema's subtree for the table that a `Tab
 points at. No module exports a descriptor type, so the contract gains no signature.
 
 ## S1 — Open a campaign and see what the engine says about it
-Status: todo
+Status: done
 Delivers: An author starts Studio, opens a campaign file, and sees the engine's verdict on it: every error and
           warning, or that it passes. Nothing can be edited yet.
 Touches: `shell`, `files` (`openCampaignFile`), `engine-host` (`check` with the `schema`, `engine` and `reachability`
