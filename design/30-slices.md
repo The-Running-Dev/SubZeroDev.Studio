@@ -54,7 +54,7 @@ Out of scope: editing, saving, the graph canvas, packaging an installer, include
               the document.
 
 ## S2 — Install Studio from a release on Windows, Linux or macOS
-Status: todo
+Status: done
 Delivers: An author downloads Studio from the project's releases page, installs it on Windows, Linux or a Mac by
           following the install steps for their platform, and opens a campaign in it.
 Touches: electron-builder configuration, a release workflow, `README.md`

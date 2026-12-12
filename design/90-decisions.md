@@ -4,6 +4,16 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-12 — S2: The packaged app is driven by playwright-core, and the workflow publishes the release
+
+Context: S2.2 has each release job launch the package it built and read the findings list. A packaged app's entry is fixed inside its archive, so S1's probe, which starts Electron on a script of its own, cannot reach it. S1 rejected Playwright for one test; S2.2 and S8.3 name its Electron driver.
+
+Chosen: `playwright-core` 1.66.0, pinned, as a development dependency: the Electron driver without Playwright's browser downloads or test runner. It runs from one script, `scripts/smoke-packaged.ts`, which replaces only the native file dialog. S1's window test stays on its probe. electron-builder builds with `--publish never`, and the Release workflow's last job attaches the three files with `gh release create`, so publishing needs only the workflow's own token, only on a tag.
+
+Rejected: Driving the packaged app over the Chrome DevTools Protocol by hand through `--remote-debugging-port`, which re-implements the driver. Launching the unpacked app folder instead of installing or mounting the package, which leaves the installer and the image untested. electron-builder's own GitHub publisher, which needs a token in every packaging job and publishes the update metadata that automatic updates, out of scope for S2, would read.
+
+---
+
 ### 2026-12-12 — S1: Engine and reachability findings are worded the way the engine's own CLI words them
 
 Context: The window must show the same findings as `buildValidatedContentRegistry` and `checkCampaignReachability` (S1.1), and the engine returns issues and a reachability report, not sentences.

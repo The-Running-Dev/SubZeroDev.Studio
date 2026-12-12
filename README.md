@@ -1,2 +1,43 @@
 # SubZeroDev.Studio
 Content tooling for SubZeroDev Game Engine campaigns: a visual editor, balancing tools and an AI authoring assistant.
+
+## Install
+
+Download the package for your platform from the
+[latest release](https://github.com/The-Running-Dev/SubZeroDev.Studio/releases/latest). Studio is
+not code-signed, so each platform asks you to confirm the first launch once. Updates are manual:
+install a newer release the same way.
+
+### Windows
+
+1. Download `SubZeroDev-Studio-<version>-win-x64.exe` and run it.
+2. Windows SmartScreen says it protected your PC from an unrecognised app. Choose **More info**, then
+   **Run anyway**.
+3. Studio installs for your user only and starts from the Start menu.
+
+### macOS
+
+1. Download `SubZeroDev-Studio-<version>-mac-universal.dmg`, open it and drag **SubZeroDev Studio**
+   into **Applications**. The one app runs on Apple silicon and Intel Macs.
+2. Open Studio. macOS refuses because it cannot check the developer; close the message.
+3. Open **System Settings**, then **Privacy & Security**, and under *Security* choose **Open Anyway**
+   for SubZeroDev Studio. Confirm, and Studio opens. macOS remembers the choice.
+
+### Linux
+
+1. Download `SubZeroDev-Studio-<version>-linux-x86_64.AppImage`.
+2. Make it executable and run it:
+
+   ```sh
+   chmod +x SubZeroDev-Studio-<version>-linux-x86_64.AppImage
+   ./SubZeroDev-Studio-<version>-linux-x86_64.AppImage
+   ```
+
+   An AppImage needs FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04 and later).
+
+## Release
+
+Releases are built by [the Release workflow](.github/workflows/release.yml). Set `version` in
+`package.json`, merge it, then push a tag `v<version>` on that commit; the workflow builds, checks
+and attaches the three packages. `npm run package` builds the current platform's package into
+`out/` locally.

@@ -1,0 +1,35 @@
+# Packages Studio for the three platforms the design's *Distribution* names. Each is built on its
+# own runner by `.github/workflows/release.yml`; nothing is published from here (`--publish never`),
+# the workflow attaches the files to the release itself.
+appId: dev.subzero.studio
+productName: SubZeroDev Studio
+artifactName: SubZeroDev-Studio-${version}-${os}-${arch}.${ext}
+directories:
+  output: out
+  buildResources: build-resources
+files:
+  - dist/**
+  - schemas/**
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  runAfterFinish: false
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+  category: Development
+mac:
+  target:
+    - target: dmg
+      arch: [universal]
+  category: public.app-category.developer-tools
+  # "-" is an ad-hoc signature: no certificate, but Apple silicon will run the app. Not notarised.
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false

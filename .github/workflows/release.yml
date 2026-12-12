@@ -1,0 +1,153 @@
+name: Release
+
+# Builds Studio's three packages, each on its own platform's runner, installs or mounts the package
+# it built and opens Hollow Moon in it. A `v<semver>` tag then attaches the three to a GitHub release
+# for that tag. Any other run (a pull request that changes the packaging, or a manual run) builds and
+# checks the packages and publishes nothing. No step needs a signing secret: the macOS app is
+# ad-hoc signed and the others are unsigned.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+    paths:
+      - electron-builder.yml
+      - .github/workflows/release.yml
+      - package.json
+      - package-lock.json
+      - scripts/smoke-packaged.ts
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      # The packages are named from package.json's version, so a tag that disagrees would publish
+      # files that contradict the release they are attached to.
+      - name: Tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but package.json's version is $version."
+            exit 1
+          fi
+
+      - name: Install
+        run: npm ci
+
+      - name: Package
+        run: npm run package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # electron-builder skips signing in pull-request builds unless told otherwise; the macOS
+          # signature here is ad-hoc and needs no secret, and a pull request must check what a tag
+          # would publish.
+          CSC_FOR_PULL_REQUEST: "true"
+
+      - name: Install the package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem out -Filter '*.exe' | Where-Object Name -NotLike '*uninstaller*' | Select-Object -First 1
+          $target = Join-Path $env:RUNNER_TEMP 'studio'
+          Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$target" -Wait
+          $executable = Join-Path $target 'SubZeroDev Studio.exe'
+          if (-not (Test-Path $executable)) { throw "The installer left no $executable" }
+          "STUDIO_EXECUTABLE=$executable" >> $env:GITHUB_ENV
+
+      # Ubuntu blocks the unprivileged user namespaces Electron's sandbox needs.
+      - name: Install the package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          appimage="$(ls out/*.AppImage)"
+          chmod +x "$appimage"
+          echo "STUDIO_EXECUTABLE=$PWD/$appimage" >> "$GITHUB_ENV"
+
+      - name: Mount the package and check its signature (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dmg="$(ls out/*.dmg)"
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/studio"
+          app="$RUNNER_TEMP/studio/SubZeroDev Studio.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --verbose=2 "$app" 2>&1 | tee "$RUNNER_TEMP/codesign.txt"
+          grep -q '^Signature=adhoc' "$RUNNER_TEMP/codesign.txt"
+          archs="$(lipo -archs "$app/Contents/MacOS/SubZeroDev Studio")"
+          echo "Architectures: $archs"
+          case " $archs " in *" x86_64 "*) ;; *) echo "::error::The app has no x86_64 slice."; exit 1 ;; esac
+          case " $archs " in *" arm64 "*) ;; *) echo "::error::The app has no arm64 slice."; exit 1 ;; esac
+          echo "STUDIO_EXECUTABLE=$app/Contents/MacOS/SubZeroDev Studio" >> "$GITHUB_ENV"
+
+      - name: Open Hollow Moon in the packaged app
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a npm run smoke:packaged -- --executable "$STUDIO_EXECUTABLE"
+          else
+            npm run smoke:packaged -- --executable "$STUDIO_EXECUTABLE"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-${{ runner.os }}
+          path: |
+            out/*.exe
+            out/*.AppImage
+            out/*.dmg
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+
+      # The release is created as a draft with every file, then published, so a failed upload never
+      # leaves a public release with some packages missing. A tag with a pre-release part (v1.0.0-rc.1)
+      # is published as a pre-release, which the README's "latest release" link skips.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l packages
+          test "$(ls packages | wc -l)" -eq 3
+          prerelease=()
+          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            "${prerelease[@]}" --title "SubZeroDev Studio $GITHUB_REF_NAME" --generate-notes
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
