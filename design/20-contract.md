@@ -1,9 +1,9 @@
 # Contract — SubZeroDev.Studio
 
 What every module of [the design](10-design.md) promises. Types named `Portable*`,
-`ValidationError`, `CampaignCheckReport`, `Scene`, `SessionActionResult` and `ActionParams` are
-the engine package's own (`@the-running-dev/game-engine`, the version Studio's release pins),
-imported, never redeclared.
+`ValidationError`, `CampaignCheckReport`, `CampaignRef`, `Scene`, `SessionActionResult` and
+`ActionParams` are the engine package's own (`@the-running-dev/game-engine`, the version
+Studio's release pins), imported, never redeclared.
 
 ## Invariants
 
@@ -38,6 +38,9 @@ Each one names the module that keeps it, and each can be checked by an assertion
 14. **One window per file.** No two windows hold the same normalised path. — `shell`
 15. **Windows have no Node.** A window reaches the file system and the engine only through
     `StudioApi`. — `bridge`
+16. **Includes come from the campaign's folder.** Every included campaign passed to `engine-host`
+    is a file in the same folder as the including campaign whose `campaign.id` and
+    `campaign.version` equal the include's `ref`; at most one file matches each `ref`. — `files`
 
 ## Public surface
 
@@ -110,7 +113,7 @@ type Result<T, E> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: E };
 
-type FindingStage = "parse" | "schema" | "engine" | "reachability" | "internal";
+type FindingStage = "parse" | "schema" | "include" | "engine" | "reachability" | "internal";
 
 interface Location {
   readonly pointer: string;             // JSON Pointer into the document
@@ -151,6 +154,15 @@ function saveCampaignFile(
   expectedDigest: string | null,
 ): Promise<Result<{ readonly digest: string }, FileError>>;
 function readDigest(path: string): Promise<Result<string, FileError>>;
+
+type IncludeResolution =
+  | { readonly found: true; readonly ref: CampaignRef; readonly path: string; readonly document: unknown }
+  | { readonly found: false; readonly ref: CampaignRef; readonly reason: "missing" | "ambiguous" | FileError };
+
+function findIncludedCampaigns(
+  campaignPath: string,
+  refs: readonly CampaignRef[],
+): Promise<readonly IncludeResolution[]>;
 function watchCampaignFile(path: string, onChange: () => void): { dispose(): void };
 
 function readLayout(campaignPath: string): Promise<Result<Layout, FileError>>;
@@ -170,9 +182,15 @@ Runs in its own process; `shell` calls it through a typed request channel.
 
 ```ts
 interface EngineHost {
-  check(windowId: string, revision: Revision, document: unknown): Promise<CheckResult>;
-  startPlaytest(windowId: string, revision: Revision, document: PortableCampaign, seed?: string):
-    Promise<Result<PlaytestView, PlaytestError>>;
+  check(windowId: string, revision: Revision, document: unknown, included: readonly IncludeResolution[]):
+    Promise<CheckResult>;
+  startPlaytest(
+    windowId: string,
+    revision: Revision,
+    document: PortableCampaign,
+    included: readonly PortableCampaign[],
+    seed?: string,
+  ): Promise<Result<PlaytestView, PlaytestError>>;
   playtestAct(windowId: string, actionId: string, params?: ActionParams):
     Promise<Result<PlaytestView, PlaytestError>>;
   stopPlaytest(windowId: string): Promise<void>;
@@ -190,6 +208,9 @@ interface PlaytestView {
 ```
 
 `check` takes `unknown` because it is also the schema check that decides whether a file opens.
+`included` is empty for every campaign without `includes`; `shell` fills it from
+`findIncludedCampaigns`, and `engine-host` turns each `found: false` entry into an `include`
+finding.
 
 ### `bridge`: `StudioApi`
 
@@ -337,6 +358,7 @@ saving the campaign.
 | Finding stage | Produced when | Severity | Author does |
 |---|---|---|---|
 | `schema` | The schema validator rejects the document | error | Fix it; the file does not open for editing |
+| `include` | An included campaign is missing, matched by more than one file, unreadable, or fails the schema | error | Add or fix the included campaign's file in the same folder |
 | `engine` | `buildValidatedContentRegistry` returns errors or warnings | as the engine says | Fix the content at the location shown |
 | `reachability` | An ending is unreachable or a choice requirement can never hold | error; `unknown` verdicts when `bounded` are warnings | Fix the graph, or accept an unknown |
 | `internal` | `fromPortable` or an engine function throws | error | Report it; the exception message is in `message` |
@@ -379,15 +401,11 @@ type StudioError =
 
 The design does not yet determine these signatures:
 
-1. **Included campaigns** (open question 3). `check` and `startPlaytest` may need a parameter for
-   the included campaigns' documents, or `engine-host` may read them from the campaign's folder
-   itself. That changes `EngineHost.check`'s signature and adds a `FileError` case for a missing
-   include.
-2. **How `locate` maps an engine path.** `ValidationError.path` is an engine-internal path, not a
+1. **How `locate` maps an engine path.** `ValidationError.path` is an engine-internal path, not a
    JSON Pointer into the portable document. Its grammar has to be read from the engine and pinned
    by tests; a path that cannot be mapped gives a finding with `location: null`.
-3. **Simulation table descriptors.** `TableProjection` names a table by pointer; the form's
+2. **Simulation table descriptors.** `TableProjection` names a table by pointer; the form's
    column types, enums and references come from the vendored schema. The shape of the
    descriptor that the form generator reads is decided in `/plan`.
-4. **The balancing tools and the AI assistant.** Both are later tools. Their surfaces are not
+3. **The balancing tools and the AI assistant.** Both are later tools. Their surfaces are not
    designed here; the contract commits them only to `Edit` and `EngineHost`.
