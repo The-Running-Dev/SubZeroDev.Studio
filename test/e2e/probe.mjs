@@ -6,7 +6,7 @@ import { app } from "electron";
 import { startStudio } from "../../dist/shell/studio.js";
 
 const files = JSON.parse(process.env.STUDIO_PROBE_FILES ?? "{}");
-const chosen = [files.format1, files.hollowMoon];
+const chosen = [files.format1, files.hollowMoon, files.editable];
 
 // Not awaited at the top level: Electron emits `ready` only once an ESM entry has finished evaluating.
 void probe();
@@ -51,6 +51,22 @@ try {
     .map((metric) => metric.serviceName ?? metric.name ?? "");
   await waitFor(page, `document.getElementById("status").dataset.state !== "checking"`, 180_000);
   report.hollowMoon = await readWindow(page);
+
+  // S3: a copy of Hollow Moon, opened, edited the way a person types, saved and undone from the menu.
+  await page(`document.getElementById("open").click()`);
+  await waitFor(page, `document.querySelector('[data-at="/campaign/content/nodes/town/textKey"]') !== null && document.title.includes("editable")`);
+  const town = `document.querySelector('[data-at="/campaign/content/nodes/town/textKey"]')`;
+  report.edit = { titleOpened: await page("document.title") };
+  // Typed, not committed by leaving the field: Save comes from the menu while the field has focus.
+  await page(`(() => { const field = ${town}; field.focus(); field.value = "The town, edited."; field.dispatchEvent(new Event("input")); })()`);
+  report.edit.titleEdited = await page("document.title");
+  window.webContents.send("studio:menu-command", "save");
+  await waitFor(page, `!document.title.startsWith("●")`);
+  report.edit.titleSaved = await page("document.title");
+  window.webContents.send("studio:menu-command", "undo");
+  await waitFor(page, `${town}.value !== "The town, edited."`);
+  report.edit.textUndone = await page(`${town}.value`);
+  report.edit.titleUndone = await page("document.title");
 
   console.log(`PROBE:${JSON.stringify(report)}`);
   app.exit(0);

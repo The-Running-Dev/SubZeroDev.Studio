@@ -46,3 +46,29 @@ main {
 .message {
   overflow-wrap: anywhere;
 }
+
+#editor section {
+  margin-top: 16px;
+}
+
+#editor h2 {
+  font-size: 1rem;
+  margin: 0 0 4px;
+}
+
+#editor label {
+  display: grid;
+  grid-template-columns: 16em 1fr;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+#editor textarea {
+  min-height: 4em;
+  resize: vertical;
+}
+
+#editor textarea,
+#editor input {
+  font: inherit;
+}

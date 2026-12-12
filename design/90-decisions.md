@@ -4,6 +4,16 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-12 — S3: The window holds edits, undo and redo until a save returns
+
+Context: Saves are serialised and edits made during a save stay dirty (invariant 7). `markSaved` takes no revision: it marks the campaign's current revision as the one on disk. If the revision moved while a save was in flight, the window could not say which revision the file holds; were the change an undo back to the previous save's revision, the window would show clean while the disk held something else.
+
+Chosen: While a save is in flight, a field's change, Undo and Redo wait in a queue and run in order once the save returns. The revision the save wrote is then still current, so `markSaved` marks exactly it, and the queued changes leave the window dirty. A save takes milliseconds, so nothing waits long enough to notice. A check answer is shown only for the document object it was asked about, so a campaign reopened at revision 0 never takes an answer meant for the one before.
+
+Rejected: A revision argument on `markSaved`, which is a contract change for a case the window can avoid. Marking nothing when the revision moved, which leaves an undo back to the earlier save shown as clean.
+
+---
+
 ### 2026-12-12 — S2: The packaged app is driven by playwright-core, and the workflow publishes the release
 
 Context: S2.2 has each release job launch the package it built and read the findings list. A packaged app's entry is fixed inside its archive, so S1's probe, which starts Electron on a script of its own, cannot reach it. S1 rejected Playwright for one test; S2.2 and S8.3 name its Electron driver.

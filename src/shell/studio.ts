@@ -1,9 +1,12 @@
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
 import { startEngineHost, type EngineHost } from "../engine-host/client.js";
-import { CHANNELS } from "../bridge/channels.js";
-import type { CheckResult, OpenedCampaign, Result, StudioError } from "../shared/contract.js";
+import { CHANNELS, EVENTS } from "../bridge/channels.js";
+import { saveCampaignFile } from "../files/save.js";
+import type { CheckResult, OpenedCampaign, Result, SavedCampaign, StudioError } from "../shared/contract.js";
+import { menuTemplate } from "./menu.js";
 import { openCampaign } from "./open.js";
+import { WindowFiles } from "./saves.js";
 
 export interface StudioOptions {
   /** Picks the file `openDialog` opens. Tests replace the native dialog with this. */
@@ -21,8 +24,13 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   const engineHost = startEngineHost();
   const chooseFile = options.chooseFile ?? chooseWithDialog;
 
-  const open = (windowId: number, path: string): Promise<Result<OpenedCampaign, StudioError>> =>
-    openCampaign(path, (document) => engineHost.check(windowId, 0, document));
+  const files = new WindowFiles(saveCampaignFile);
+
+  const open = async (windowId: number, path: string): Promise<Result<OpenedCampaign, StudioError>> => {
+    const opened = await openCampaign(path, (document) => engineHost.check(windowId, 0, document));
+    if (opened.ok) files.opened(windowId, opened.value.path, opened.value.digest);
+    return opened;
+  };
 
   ipcMain.handle(CHANNELS.openDialog, async (event): Promise<Result<OpenedCampaign | null, StudioError>> => {
     const window = BrowserWindow.fromWebContents(event.sender);
@@ -40,6 +48,10 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     if (typeof path !== "string") return notFound(String(path));
     return open(event.sender.id, path);
   });
+  ipcMain.handle(CHANNELS.save, (event, document: unknown, revision: unknown, overwrite: unknown): Promise<Result<SavedCampaign, StudioError>> =>
+    // The window sends the document it holds; `files` writes it as it is, and the engine host checks it separately.
+    files.save(event.sender.id, document as OpenedCampaign["document"], typeof revision === "number" ? revision : 0, overwrite === true),
+  );
   ipcMain.handle(CHANNELS.check, async (event, document: unknown, revision: unknown): Promise<Result<CheckResult, StudioError>> => {
     const result = await engineHost.check(event.sender.id, typeof revision === "number" ? revision : 0, document);
     return { ok: true, value: result };
@@ -50,7 +62,14 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     app.quit();
   });
 
-  return { engineHost, window: createWindow() };
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(menuTemplate((command) => BrowserWindow.getFocusedWindow()?.webContents.send(EVENTS.menuCommand, command), process.platform)),
+  );
+
+  const window = createWindow();
+  const windowId = window.webContents.id;
+  window.on("closed", () => files.closed(windowId));
+  return { engineHost, window };
 }
 
 function createWindow(): BrowserWindow {
