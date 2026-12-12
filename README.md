@@ -35,6 +35,13 @@ install a newer release the same way.
 
    An AppImage needs FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04 and later).
 
+## Use
+
+**Open…** (Ctrl+O, ⌘O on macOS) opens a campaign file and checks it. For a story-graph campaign, each node's text
+and each choice's label can be edited in place; **Save** (Ctrl+S) writes the file, and **Undo** and **Redo**
+step through every change. The window title shows `●` while there are unsaved changes and `(does not pass)`
+while the engine reports an error; a campaign that does not pass can still be saved.
+
 ## Release
 
 Releases are built by [the Release workflow](.github/workflows/release.yml). Set `version` in

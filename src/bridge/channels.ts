@@ -1,6 +1,15 @@
-/** IPC channel names. `preload.cts` repeats them, since a sandboxed preload can load no module but `electron`. */
+// The IPC channel names `bridge` uses. The main process imports these; the sandboxed preload cannot
+// import anything but `electron`, so it repeats them and `test/bridge.test.ts` checks they agree.
+
+/** Calls a window makes and the main process answers (`ipcRenderer.invoke`). */
 export const CHANNELS = {
   openDialog: "studio:open-dialog",
   openPath: "studio:open-path",
+  save: "studio:save",
   check: "studio:check",
+} as const;
+
+/** Messages the main process sends a window (`webContents.send`). */
+export const EVENTS = {
+  menuCommand: "studio:menu-command",
 } as const;

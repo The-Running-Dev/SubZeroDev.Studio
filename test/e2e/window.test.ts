@@ -1,6 +1,7 @@
 // Starts the real application under Electron (`probe.mjs`) and checks what its window shows against
 // the engine called directly under Node. Needs a build: `npm test` builds first.
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +44,7 @@ interface ProbeReport {
   readonly whileChecking: { milliseconds: number; result: unknown; stateAfter: string };
   readonly utilityProcesses: readonly string[];
   readonly hollowMoon: ShownWindow;
+  readonly edit: { titleOpened: string; titleEdited: string; titleSaved: string; textUndone: string; titleUndone: string };
 }
 
 function runProbe(files: Record<string, string>): Promise<ProbeReport> {
@@ -93,9 +95,11 @@ function expectedFindings(): ShownFinding[] {
 
 describe("the Studio window", () => {
   it("opens and checks campaigns in a window without Node (S1.1, S1.2, S1.3, S1.7)", { timeout: 240_000 }, async () => {
-    const folder = writeFiles({ "format1.json": '{"formatVersion": 1}' });
+    const original = readFileSync(HOLLOW_MOON_PATH, "utf8");
+    const folder = writeFiles({ "format1.json": '{"formatVersion": 1}', "editable.campaign.json": original });
     const missing = join(folder, "missing.json");
-    const running = runProbe({ format1: join(folder, "format1.json"), hollowMoon: HOLLOW_MOON_PATH, missing });
+    const editable = join(folder, "editable.campaign.json");
+    const running = runProbe({ format1: join(folder, "format1.json"), hollowMoon: HOLLOW_MOON_PATH, missing, editable });
     // Computed while the application runs; Hollow Moon's bounded search takes tens of seconds.
     const expected = expectedFindings();
     const report = await running;
@@ -122,5 +126,17 @@ describe("the Studio window", () => {
     expect(report.hollowMoon.state).toBe("opened");
     const shown = report.hollowMoon.findings.filter((finding) => finding.stage === "engine" || finding.stage === "reachability");
     expect(shown).toEqual(expected);
+
+    // S3: an edit marks the window dirty, Save writes it and clears the mark, Undo restores the text.
+    const saved = JSON.parse(readFileSync(editable, "utf8")) as PortableCampaign;
+    const before = readHollowMoon() as unknown as PortableCampaign;
+    expect(report.edit.titleOpened).toBe("editable.campaign.json — SubZeroDev Studio");
+    expect(report.edit.titleEdited).toBe("● editable.campaign.json — SubZeroDev Studio");
+    expect(report.edit.titleSaved).toBe("editable.campaign.json — SubZeroDev Studio");
+    expect(saved.strings["hollow-moon.town.text"]).toBe("The town, edited.");
+    expect(saved).toEqual({ ...before, strings: { ...before.strings, "hollow-moon.town.text": "The town, edited." } });
+    expect(readFileSync(editable, "utf8").endsWith("}\n")).toBe(true);
+    expect(report.edit.textUndone).toBe(before.strings["hollow-moon.town.text"]);
+    expect(report.edit.titleUndone).toBe("● editable.campaign.json — SubZeroDev Studio");
   });
 });

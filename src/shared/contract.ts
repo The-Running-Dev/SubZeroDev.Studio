@@ -1,11 +1,39 @@
 // The contract's shared types (design/20-contract.md). Engine types are imported, never redeclared.
 // Only the pieces a landed slice uses are declared here; later slices add theirs.
 import type { CampaignCheckReport } from "@the-running-dev/game-engine/authoring";
-import type { PortableCampaign } from "@the-running-dev/game-engine";
+import type { LocKey, PortableCampaign } from "@the-running-dev/game-engine";
 
-export type { CampaignCheckReport, PortableCampaign };
+export type { CampaignCheckReport, LocKey, PortableCampaign };
 
 export type Revision = number;
+
+export type PatchOperation =
+  | { readonly op: "add"; readonly path: string; readonly value: unknown }
+  | { readonly op: "remove"; readonly path: string }
+  | { readonly op: "replace"; readonly path: string; readonly value: unknown };
+
+export interface Edit {
+  readonly label: string;
+  readonly operations: readonly PatchOperation[];
+}
+
+export interface OpenCampaign {
+  /** Null until a new campaign is first saved. */
+  readonly path: string | null;
+  readonly document: PortableCampaign;
+  readonly revision: Revision;
+  readonly savedRevision: Revision | null;
+  readonly diskDigest: string | null;
+  readonly dirty: boolean;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly undoLabel: string | null;
+  readonly redoLabel: string | null;
+}
+
+export type DocumentError =
+  | { readonly kind: "path-not-found"; readonly path: string }
+  | { readonly kind: "type-mismatch"; readonly path: string; readonly expected: string };
 
 export type Result<T, E> =
   | { readonly ok: true; readonly value: T }
@@ -73,14 +101,26 @@ export interface OpenedCampaign {
   readonly findings: CheckResult;
 }
 
+export interface SavedCampaign {
+  readonly path: string;
+  readonly digest: string;
+  readonly revision: Revision;
+}
+
+export type MenuCommand =
+  | "new-story-graph" | "open" | "save" | "save-as" | "undo" | "redo"
+  | "start-playtest" | "stop-playtest" | "close";
+
 export type StudioError =
   | { readonly kind: "file"; readonly error: FileError }
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
   | { readonly kind: "already-open"; readonly path: string };
 
-/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`; later slices add the rest. */
+/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`; later slices add the rest. */
 export interface StudioApi {
   openDialog(): Promise<Result<OpenedCampaign | null, StudioError>>;
   openPath(path: string): Promise<Result<OpenedCampaign, StudioError>>;
+  save(document: PortableCampaign, revision: Revision, overwrite: boolean): Promise<Result<SavedCampaign, StudioError>>;
   check(document: PortableCampaign, revision: Revision): Promise<Result<CheckResult, StudioError>>;
+  onMenuCommand(listener: (command: MenuCommand) => void): () => void;
 }
