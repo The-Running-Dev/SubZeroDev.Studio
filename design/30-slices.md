@@ -73,7 +73,7 @@ Acceptance:
 Out of scope: automatic updates, code signing or notarisation, any platform or architecture beyond the three.
 
 ## S3 — Change a story's text, undo it, and save it
-Status: todo
+Status: done
 Delivers: An author edits the text of a story's scenes and choices, watches the engine's verdict update as they type,
           undoes and redoes, and saves. The file on disk changes only when they save.
 Touches: `document` (`openCampaign`, `applyEdit`, `undo`, `redo`, `markSaved`, `setText`, `allocateKey`), `files`
