@@ -1,16 +1,14 @@
 // The build check behind S1.6: the vendored schema must be generated from the engine version
 // package.json pins. Paths default to this repository's; tests pass altered copies.
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { pinnedEngineVersion, schemaEngineVersion } from "../src/engine-host/versions.ts";
 
 const { values } = parseArgs({
   options: {
-    package: { type: "string", default: new URL("../package.json", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1") },
-    schema: {
-      type: "string",
-      default: new URL("../schemas/content-contract/v2/campaign.json", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
-    },
+    package: { type: "string", default: fileURLToPath(new URL("../package.json", import.meta.url)) },
+    schema: { type: "string", default: fileURLToPath(new URL("../schemas/content-contract/v2/campaign.json", import.meta.url)) },
   },
 });
 

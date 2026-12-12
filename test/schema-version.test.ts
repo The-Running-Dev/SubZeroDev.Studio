@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { pinnedEngineVersion, schemaEngineVersion } from "../src/engine-host/versions.ts";
 import { writeFiles } from "./support.ts";
@@ -11,7 +12,7 @@ const script = new URL("../scripts/check-schema-version.ts", import.meta.url);
 
 function runCheck(packageJson: string, schema: string) {
   const folder = writeFiles({ "package.json": packageJson, "campaign.json": schema });
-  return spawnSync(process.execPath, [script.pathname.replace(/^\/([A-Za-z]:)/, "$1"), "--package", join(folder, "package.json"), "--schema", join(folder, "campaign.json")], {
+  return spawnSync(process.execPath, [fileURLToPath(script), "--package", join(folder, "package.json"), "--schema", join(folder, "campaign.json")], {
     encoding: "utf8",
   });
 }

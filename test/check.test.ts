@@ -32,10 +32,30 @@ describe("the schema stage", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  it("names each unexpected property, so two on one object are two findings", () => {
+    const findings = schema.validate({ ...readHollowMoon(), extraA: 1, extraB: 2 });
+    const extra = findings.filter((finding) => finding.code === "additionalProperties" && finding.location?.pointer === "");
+    expect(extra.map((finding) => finding.message)).toEqual([
+      '/ must NOT have additional properties ("extraA")',
+      '/ must NOT have additional properties ("extraB")',
+    ]);
+  });
+
   it("does not call a file without a format version, or with a later one, format 1", () => {
     for (const document of [{}, { formatVersion: 3 }, { formatVersion: "1" }, []]) {
       expect(predatesFormat2(schema.validate(document))).toBe(false);
     }
+  });
+});
+
+describe("opening", () => {
+  it("does not open a document the engine host could not check", async () => {
+    const lost = { stage: "internal", severity: "error", code: null, message: "The engine host is not running.", location: null } as const;
+    const folder = writeFiles({ "object.json": '{"hello": 1}' });
+    const opened = await openCampaign(join(folder, "object.json"), async () => ({ revision: 0, findings: [lost], reachability: null }));
+    expect(opened).toEqual({ ok: false, error: { kind: "not-a-campaign", findings: [lost] } });
+    if (opened.ok) return;
+    expect(describeStudioError(opened.error)).toBe("Studio could not check this file: The engine host is not running.");
   });
 });
 

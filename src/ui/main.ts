@@ -22,6 +22,8 @@ openButton.addEventListener("click", () => {
         return;
       }
       render(opened as Result<OpenedCampaign, StudioError>);
+    } catch (error) {
+      show("rejected", `Studio could not open the file: ${error instanceof Error ? error.message : String(error)}`, []);
     } finally {
       openButton.disabled = false;
     }

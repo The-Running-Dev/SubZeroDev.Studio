@@ -35,6 +35,10 @@ try {
   // call the main process answers by itself.
   await page(`document.getElementById("open").click()`);
   await waitFor(page, `document.getElementById("status").dataset.state === "checking"`);
+  // The window says "checking" before the main process has done anything. Three seconds in, the
+  // reachability search (about twenty seconds) is under way; were it running in the main process,
+  // the call below would wait for it.
+  await new Promise((resolve) => setTimeout(resolve, 3000));
   report.whileChecking = await page(`(async () => {
     const started = performance.now();
     const result = await window.studio.openPath(${JSON.stringify(files.missing)});

@@ -38,10 +38,11 @@ export function describeStudioError(error: StudioError): string {
   switch (error.kind) {
     case "file":
       return describeFileError(error.error);
-    case "not-a-campaign":
-      return predatesFormat2(error.findings)
-        ? "This file predates campaign format 2. Studio opens format 2 campaigns only."
-        : "This file is not a campaign Studio can open.";
+    case "not-a-campaign": {
+      if (predatesFormat2(error.findings)) return "This file predates campaign format 2. Studio opens format 2 campaigns only.";
+      const internal = error.findings.find((finding) => finding.stage === "internal" && finding.severity === "error");
+      return internal ? `Studio could not check this file: ${internal.message}` : "This file is not a campaign Studio can open.";
+    }
     case "already-open":
       return `${error.path} is already open in another window.`;
   }

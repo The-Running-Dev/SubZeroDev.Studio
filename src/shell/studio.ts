@@ -26,7 +26,13 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
 
   ipcMain.handle(CHANNELS.openDialog, async (event): Promise<Result<OpenedCampaign | null, StudioError>> => {
     const window = BrowserWindow.fromWebContents(event.sender);
-    const path = window ? await chooseFile(window) : null;
+    let path: string | null = null;
+    try {
+      path = window ? await chooseFile(window) : null;
+    } catch (error) {
+      // A dialog that fails chose nothing; the contract has no error for it.
+      console.error(error);
+    }
     if (path === null) return { ok: true, value: null };
     return open(event.sender.id, path);
   });
@@ -59,7 +65,7 @@ function createWindow(): BrowserWindow {
       sandbox: true,
     },
   });
-  void window.loadFile(fileURLToPath(new URL("../ui/index.html", import.meta.url)));
+  window.loadFile(fileURLToPath(new URL("../ui/index.html", import.meta.url))).catch((error: unknown) => console.error(error));
   return window;
 }
 

@@ -68,118 +68,115 @@ export function parsePosition(text: string): { line: number; column: number } {
 /**
  * The offset of the first character that makes `text` invalid JSON (RFC 8259), or its length when
  * the text ends too early. `JSON.parse` gives the message but, for an unexpected token, no position.
- * Nesting deep enough to exhaust the stack also reports the end.
+ * Iterative, so nesting deeper than the call stack is still placed.
  */
 export function jsonErrorOffset(text: string): number {
+  const length = text.length;
   let i = 0;
-  const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
-  class Stop {
-    constructor(readonly at: number) {}
-  }
-  const fail = (): never => {
-    throw new Stop(Math.min(i, text.length));
-  };
   const space = (): void => {
-    while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i++;
+    while (i < length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i++;
   };
-  const literal = (word: string): void => {
-    for (const expected of word) {
-      if (text[i] !== expected) fail();
-      i++;
-    }
-  };
-  const string = (): void => {
-    i++;
-    for (;;) {
-      if (i >= text.length) fail();
-      const code = text.charCodeAt(i);
-      if (code === 0x22) {
-        i++;
-        return;
-      }
-      if (code < 0x20) fail();
-      if (code === 0x5c) {
-        i++;
-        const escape = text[i];
-        if (escape === "u") {
-          for (let digit = 0; digit < 4; digit++) {
-            i++;
-            if (!/^[0-9a-fA-F]$/.test(text[i] ?? "")) fail();
-          }
-        } else if (escape === undefined || !'"\\/bfnrt'.includes(escape)) {
-          fail();
-        }
-      }
-      i++;
-    }
-  };
-  const value = (): void => {
-    space();
+  const isDigit = (at: number): boolean => at < length && text.charCodeAt(at) >= 0x30 && text.charCodeAt(at) <= 0x39;
+  /** Scans one string, number or literal at `i`; returns false with `i` on the offending character. */
+  const scalar = (): boolean => {
     const first = text[i];
-    if (first === "{") {
+    if (first === '"') {
       i++;
-      space();
-      if (text[i] === "}") {
-        i++;
-        return;
-      }
       for (;;) {
-        space();
-        if (text[i] !== '"') fail();
-        string();
-        space();
-        if (text[i] !== ":") fail();
+        if (i >= length) return false;
+        const code = text.charCodeAt(i);
+        if (code === 0x22) {
+          i++;
+          return true;
+        }
+        if (code < 0x20) return false;
+        if (code === 0x5c) {
+          i++;
+          const escape = text[i];
+          if (escape === "u") {
+            for (let digit = 0; digit < 4; digit++) {
+              i++;
+              if (!/^[0-9a-fA-F]$/.test(text[i] ?? "")) return false;
+            }
+          } else if (escape === undefined || !'"\\/bfnrt'.includes(escape)) {
+            return false;
+          }
+        }
         i++;
-        value();
-        space();
-        if (text[i] === ",") {
-          i++;
-          continue;
-        }
-        if (text[i] === "}") {
-          i++;
-          return;
-        }
-        fail();
       }
     }
-    if (first === "[") {
-      i++;
-      space();
-      if (text[i] === "]") {
+    for (const word of ["true", "false", "null"]) {
+      if (first !== word[0]) continue;
+      for (const expected of word) {
+        if (text[i] !== expected) return false;
         i++;
-        return;
       }
-      for (;;) {
-        value();
-        space();
-        if (text[i] === ",") {
-          i++;
-          continue;
-        }
-        if (text[i] === "]") {
-          i++;
-          return;
-        }
-        fail();
-      }
+      return true;
     }
-    if (first === '"') return string();
-    if (first === "t") return literal("true");
-    if (first === "f") return literal("false");
-    if (first === "n") return literal("null");
-    NUMBER.lastIndex = i;
-    const number = NUMBER.exec(text);
-    if (number === null) fail();
-    i += number![0].length;
+    if (first === "-") i++;
+    if (text[i] === "0") i++;
+    else if (isDigit(i)) while (isDigit(i)) i++;
+    else return false;
+    if (text[i] === ".") {
+      i++;
+      if (!isDigit(i)) return false;
+      while (isDigit(i)) i++;
+    }
+    if (text[i] === "e" || text[i] === "E") {
+      i++;
+      if (text[i] === "+" || text[i] === "-") i++;
+      if (!isDigit(i)) return false;
+      while (isDigit(i)) i++;
+    }
+    return true;
   };
-  try {
-    value();
+
+  // Each open container is "{" or "["; after a value, the innermost one decides what may follow.
+  const open: string[] = [];
+  for (;;) {
+    // A value is expected here.
     space();
-    if (i < text.length) fail();
-    return text.length;
-  } catch (stop) {
-    if (stop instanceof Stop) return stop.at;
-    return text.length;
+    if (text[i] === "{" || text[i] === "[") {
+      const container = text[i]!;
+      i++;
+      space();
+      if (text[i] === (container === "{" ? "}" : "]")) {
+        i++;
+      } else {
+        open.push(container);
+        if (container === "{") {
+          if (text[i] !== '"' || !scalar()) return Math.min(i, length);
+          space();
+          if (text[i] !== ":") return Math.min(i, length);
+          i++;
+        }
+        continue;
+      }
+    } else if (!scalar()) {
+      return Math.min(i, length);
+    }
+    // A value has ended; close containers until one expects another member.
+    for (;;) {
+      space();
+      const container = open.at(-1);
+      if (container === undefined) return i < length ? i : length;
+      if (text[i] === ",") {
+        i++;
+        if (container === "{") {
+          space();
+          if (text[i] !== '"' || !scalar()) return Math.min(i, length);
+          space();
+          if (text[i] !== ":") return Math.min(i, length);
+          i++;
+        }
+        break;
+      }
+      if (text[i] === (container === "{" ? "}" : "]")) {
+        i++;
+        open.pop();
+        continue;
+      }
+      return Math.min(i, length);
+    }
   }
 }

@@ -42,11 +42,15 @@ export function loadCampaignSchema(url: URL = CAMPAIGN_SCHEMA_URL): CampaignSche
 function schemaFinding(error: ErrorObject): Finding {
   const where = error.instancePath === "" ? "/" : error.instancePath;
   const found = error.keyword === "const" || error.keyword === "enum" ? ` (found ${JSON.stringify(error.data)})` : "";
+  // ajv's message for these omits the property, so two of them on one object would read the same.
+  const params = error.params as { additionalProperty?: unknown; unevaluatedProperty?: unknown };
+  const property = params.additionalProperty ?? params.unevaluatedProperty;
+  const named = typeof property === "string" ? ` (${JSON.stringify(property)})` : "";
   return {
     stage: "schema",
     severity: "error",
     code: error.keyword,
-    message: `${where} ${error.message ?? error.keyword}${found}`,
+    message: `${where} ${error.message ?? error.keyword}${named}${found}`,
     location: { pointer: error.instancePath },
   };
 }

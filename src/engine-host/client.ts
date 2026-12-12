@@ -48,7 +48,12 @@ export function startEngineHost(): EngineHost {
       return new Promise((resolve) => {
         pending.set(id, { revision, resolve });
         const request: CheckRequest = { id, type: "check", windowId, revision, document };
-        child.postMessage(request);
+        try {
+          child.postMessage(request);
+        } catch (error) {
+          pending.delete(id);
+          resolve(lost(revision, `The engine host could not be sent the document: ${error instanceof Error ? error.message : String(error)}`));
+        }
       });
     },
     dispose() {

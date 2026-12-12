@@ -5,9 +5,16 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { buildValidatedContentRegistry, fromPortable, type PortableCampaign } from "@the-running-dev/game-engine";
+import {
+  buildValidatedContentRegistry,
+  fromPortable,
+  simulationKind,
+  storyGraphKind,
+  worldGraphKind,
+  type KindRegistry,
+  type PortableCampaign,
+} from "@the-running-dev/game-engine";
 import { checkCampaignReachability } from "@the-running-dev/game-engine/authoring";
-import { ENGINE_KINDS } from "../../src/engine-host/check.ts";
 import { HOLLOW_MOON_PATH, readHollowMoon, writeFiles } from "../support.ts";
 
 const electron = createRequire(import.meta.url)("electron") as string;
@@ -58,7 +65,8 @@ function runProbe(files: Record<string, string>): Promise<ProbeReport> {
 /** What S1.1 compares against: the engine's own functions on the same file, without Studio. */
 function expectedFindings(): ShownFinding[] {
   const { built } = fromPortable(readHollowMoon() as unknown as PortableCampaign);
-  const registry = buildValidatedContentRegistry([built], ENGINE_KINDS);
+  const kinds: KindRegistry = { "story-graph": storyGraphKind, simulation: simulationKind, "world-graph": worldGraphKind };
+  const registry = buildValidatedContentRegistry([built], kinds);
   const describe = (issue: { code: string; path?: string; details?: unknown }) =>
     `${issue.code}${issue.path === undefined ? "" : ` at ${issue.path}`}${issue.details === undefined ? "" : ` ${JSON.stringify(issue.details)}`}`;
   const engine = [

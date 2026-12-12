@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { fileError, openCampaignFile, parsePosition } from "../src/files/open.ts";
+import { fileError, jsonErrorOffset, openCampaignFile, parsePosition } from "../src/files/open.ts";
 import { HOLLOW_MOON_PATH, writeFiles } from "./support.ts";
 
 describe("openCampaignFile", () => {
@@ -48,11 +48,42 @@ describe("parsePosition", () => {
       ["01", 1, 2],
       ['{"a": 1} x', 1, 10],
       ['"\u0001"', 1, 2],
+      ["1.", 1, 3],
+      ["-", 1, 2],
+      ["1e", 1, 3],
+      ["[1e+]", 1, 5],
+      ["-x", 1, 2],
     ];
     for (const [text, line, column] of cases) {
       expect(() => JSON.parse(text), text).toThrow();
       expect(parsePosition(text), text).toEqual({ line, column });
     }
+  });
+});
+
+describe("jsonErrorOffset", () => {
+  it("agrees with every position V8 gives", () => {
+    const inputs = ["{", "1.", "-", "1e", "01", "[1,]", '{"a" 1}', '{"a":1,}', "[1 2]", "tru", "nul", '"abc', '"\\q"', "{,}", "[-]", '{"a":[1,{"b":}]}', "1 2"];
+    let compared = 0;
+    for (const text of inputs) {
+      let message = "";
+      try {
+        JSON.parse(text);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message, text).not.toBe("");
+      const position = /position (\d+)/.exec(message);
+      if (position === null) continue;
+      compared++;
+      expect(jsonErrorOffset(text), text).toBe(Number(position[1]));
+    }
+    expect(compared).toBeGreaterThanOrEqual(10);
+  });
+
+  it("places an error inside nesting deeper than the call stack", () => {
+    expect(jsonErrorOffset("[".repeat(200_000) + "x")).toBe(200_000);
+    expect(jsonErrorOffset("[".repeat(200_000))).toBe(200_000);
   });
 });
 
