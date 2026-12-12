@@ -1,0 +1,32 @@
+name: Check
+
+# Studio holds only its design documents so far. Every pull request is checked for whitespace
+# errors and for relative Markdown links whose target is missing or outside the repository,
+# until the editor's own build and tests join it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Whitespace
+        run: git diff --check "$(git hash-object -t tree /dev/null)" HEAD
+
+      - name: Relative Markdown links
+        shell: pwsh
+        run: ./build/Test-MarkdownLink.ps1
