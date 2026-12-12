@@ -7,6 +7,10 @@ export const CHANNELS = {
   openPath: "studio:open-path",
   save: "studio:save",
   check: "studio:check",
+  startPlaytest: "studio:start-playtest",
+  playtestAct: "studio:playtest-act",
+  playtestReport: "studio:playtest-report",
+  stopPlaytest: "studio:stop-playtest",
 } as const;
 
 /** Messages the main process sends a window (`webContents.send`). */

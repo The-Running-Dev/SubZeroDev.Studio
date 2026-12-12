@@ -6,7 +6,7 @@ import { app } from "electron";
 import { startStudio } from "../../dist/shell/studio.js";
 
 const files = JSON.parse(process.env.STUDIO_PROBE_FILES ?? "{}");
-const chosen = [files.format1, files.hollowMoon, files.editable];
+const chosen = [files.format1, files.hollowMoon, files.editable, files.broken];
 
 // Not awaited at the top level: Electron emits `ready` only once an ESM entry has finished evaluating.
 void probe();
@@ -67,6 +67,40 @@ try {
   await waitFor(page, `${town}.value !== "The town, edited."`);
   report.edit.textUndone = await page(`${town}.value`);
   report.edit.titleUndone = await page("document.title");
+
+  // S4: play the open copy. Start waits for the undo's check, as invariant 12 asks.
+  const pane = `document.getElementById("playtest")`;
+  const text = `document.getElementById("playtest-text").textContent`;
+  await waitFor(page, `!document.getElementById("playtest-start").disabled`, 180_000);
+  await page(`document.getElementById("playtest-start").click()`);
+  await waitFor(page, `${pane}.dataset.state !== "idle" && ${pane}.dataset.state !== "starting"`);
+  report.playtest = { seed: await page(`${pane}.dataset.seed`), revision: await page(`${pane}.dataset.revision`), texts: [await page(text)] };
+  report.playtest.pending = await page(`document.getElementById("playtest-result").dataset.resultId ?? null`);
+  // The import result, reported through the form the way a person fills it: hit points 100, the rest as the form starts them.
+  await page(`(() => { const hp = document.querySelector('#playtest-result [data-value-name="hp"]'); hp.value = "100"; hp.dispatchEvent(new Event("input")); })()`);
+  await page(`document.querySelector('#playtest-result button[type="submit"]').click()`);
+  await waitFor(page, `document.getElementById("playtest-result").hidden && !document.querySelector('#playtest-actions button').disabled`);
+  report.playtest.texts.push(await page(text));
+  await page(`document.querySelector('#playtest-actions [data-action-id="travel-road"]').click()`);
+  await waitFor(page, `${text} !== ${JSON.stringify(report.playtest.texts[1])}`);
+  report.playtest.texts.push(await page(text));
+  // An edit while playing: the playtest goes stale and keeps its scene.
+  await page(`(() => { const field = ${town}; field.value = "The town, edited again."; field.dispatchEvent(new Event("input")); })()`);
+  report.playtest.staleAfterEdit = await page(`${pane}.dataset.stale`);
+  report.playtest.textAfterEdit = await page(text);
+  report.playtest.startDisabledWhileUnchecked = await page(`document.getElementById("playtest-start").disabled`);
+  await waitFor(page, `!document.getElementById("playtest-start").disabled`, 180_000);
+  await page(`document.getElementById("playtest-start").click()`);
+  await waitFor(page, `${pane}.dataset.revision !== ${JSON.stringify(report.playtest.revision)}`);
+  report.playtest.restarted = { revision: await page(`${pane}.dataset.revision`), stale: await page(`${pane}.dataset.stale`), seed: await page(`${pane}.dataset.seed`), text: await page(text) };
+
+  // S4.3: a campaign with an engine error opens, and neither the button nor F5 starts it.
+  await page(`document.getElementById("open").click()`);
+  await waitFor(page, `document.title.includes("broken") && document.getElementById("status").dataset.state === "opened"`);
+  report.broken = { window: await readWindow(page), startDisabled: await page(`document.getElementById("playtest-start").disabled`) };
+  window.webContents.send("studio:menu-command", "start-playtest");
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  report.broken.paneAfterMenu = await page(`({ state: ${pane}.dataset.state, status: document.getElementById("playtest-status").textContent })`);
 
   console.log(`PROBE:${JSON.stringify(report)}`);
   app.exit(0);

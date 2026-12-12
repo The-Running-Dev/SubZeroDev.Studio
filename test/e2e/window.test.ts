@@ -15,7 +15,7 @@ import {
   type KindRegistry,
   type PortableCampaign,
 } from "@the-running-dev/game-engine";
-import { checkCampaignReachability } from "@the-running-dev/game-engine/authoring";
+import { checkCampaignReachability, createPlaytest } from "@the-running-dev/game-engine/authoring";
 import { HOLLOW_MOON_PATH, readHollowMoon, writeFiles } from "../support.ts";
 
 const electron = createRequire(import.meta.url)("electron") as string;
@@ -45,6 +45,36 @@ interface ProbeReport {
   readonly utilityProcesses: readonly string[];
   readonly hollowMoon: ShownWindow;
   readonly edit: { titleOpened: string; titleEdited: string; titleSaved: string; textUndone: string; titleUndone: string };
+  readonly playtest: {
+    readonly seed: string;
+    readonly revision: string;
+    readonly pending: string | null;
+    readonly texts: readonly string[];
+    readonly staleAfterEdit: string;
+    readonly textAfterEdit: string;
+    readonly startDisabledWhileUnchecked: boolean;
+    readonly restarted: { revision: string; stale: string; seed: string; text: string };
+  };
+  readonly broken: { window: ShownWindow; startDisabled: boolean; paneAfterMenu: { state: string; status: string } };
+}
+
+/** S4's route under Node: the same campaign and seed, the import reported with 100 hit points, then the road. */
+async function nodePlaytest(document: PortableCampaign, seed: string): Promise<string[]> {
+  const created = createPlaytest([fromPortable(document).built]);
+  if (!created.ok || !created.value) throw new Error("Hollow Moon did not build");
+  const { client, sessions } = created.value;
+  const session = await client.createSession({ campaignId: document.campaign.id, seed });
+  const texts = [session.text];
+  const pending = await sessions.pendingResult(session.value.sessionId);
+  if (pending === null) throw new Error("Hollow Moon starts waiting on its import");
+  const values: Record<string, string | number | boolean> = {};
+  for (const [name, decl] of Object.entries(pending.values)) {
+    values[name] = name === "hp" ? 100 : decl.type === "int" ? decl.min : decl.type === "bool" ? false : (decl.values[0] ?? "");
+  }
+  await sessions.reportResult(session.value.sessionId, { resultId: pending.resultId, ticket: pending.ticket, values });
+  texts.push((await client.getScene(session.value.sessionId)).text);
+  texts.push((await client.submitAction(session.value.sessionId, "travel-road")).text);
+  return texts;
 }
 
 function runProbe(files: Record<string, string>): Promise<ProbeReport> {
@@ -94,12 +124,14 @@ function expectedFindings(): ShownFinding[] {
 }
 
 describe("the Studio window", () => {
-  it("opens and checks campaigns in a window without Node (S1.1, S1.2, S1.3, S1.7)", { timeout: 240_000 }, async () => {
+  it("opens, checks, edits and plays campaigns in a window without Node (S1.1, S1.2, S1.3, S1.7, S3, S4)", { timeout: 360_000 }, async () => {
     const original = readFileSync(HOLLOW_MOON_PATH, "utf8");
-    const folder = writeFiles({ "format1.json": '{"formatVersion": 1}', "editable.campaign.json": original });
+    const broken = readHollowMoon() as { campaign: { content: { startNodeId: string } } };
+    broken.campaign.content.startNodeId = "nowhere";
+    const folder = writeFiles({ "format1.json": '{"formatVersion": 1}', "editable.campaign.json": original, "broken.campaign.json": JSON.stringify(broken) });
     const missing = join(folder, "missing.json");
     const editable = join(folder, "editable.campaign.json");
-    const running = runProbe({ format1: join(folder, "format1.json"), hollowMoon: HOLLOW_MOON_PATH, missing, editable });
+    const running = runProbe({ format1: join(folder, "format1.json"), hollowMoon: HOLLOW_MOON_PATH, missing, editable, broken: join(folder, "broken.campaign.json") });
     // Computed while the application runs; Hollow Moon's bounded search takes tens of seconds.
     const expected = expectedFindings();
     const report = await running;
@@ -138,5 +170,26 @@ describe("the Studio window", () => {
     expect(readFileSync(editable, "utf8").endsWith("}\n")).toBe(true);
     expect(report.edit.textUndone).toBe(before.strings["hollow-moon.town.text"]);
     expect(report.edit.titleUndone).toBe("● editable.campaign.json — SubZeroDev Studio");
+
+    // S4.1 and S4.2 through the window: the start scene, the import reported through the form, and
+    // the road, each exactly the TextClient's text for the same campaign and seed under Node.
+    expect(report.playtest.pending).toBe("import");
+    expect(report.playtest.texts).toEqual(await nodePlaytest(before, report.playtest.seed));
+    // S4.4: an edit marks the playtest stale and leaves its scene; start waits for the edit's check;
+    // the restart plays the new revision.
+    expect(report.playtest.staleAfterEdit).toBe("true");
+    expect(report.playtest.textAfterEdit).toBe(report.playtest.texts[2]);
+    expect(report.playtest.startDisabledWhileUnchecked).toBe(true);
+    expect(Number(report.playtest.restarted.revision)).toBeGreaterThan(Number(report.playtest.revision));
+    expect(report.playtest.restarted.stale).toBe("false");
+    const edited = { ...before, strings: { ...before.strings, "hollow-moon.town.text": "The town, edited again." } };
+    expect(report.playtest.restarted.text).toBe((await nodePlaytest(edited, report.playtest.restarted.seed))[0]);
+
+    // S4.3: a campaign with an error opens, its start control is disabled, and F5 sends nothing:
+    // had it been sent, the shell's own gate would have answered not-valid into the pane.
+    expect(report.broken.window.state).toBe("opened");
+    expect(report.broken.window.findings.some((finding) => finding.severity === "error")).toBe(true);
+    expect(report.broken.startDisabled).toBe(true);
+    expect(report.broken.paneAfterMenu).toEqual({ state: "idle", status: "" });
   });
 });

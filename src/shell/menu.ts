@@ -29,6 +29,10 @@ export function menuTemplate(send: (command: MenuCommand) => void, platform: Nod
         { role: "selectAll" },
       ],
     },
+    {
+      label: "&Playtest",
+      submenu: [command("&Start Playtest", "F5", "start-playtest"), command("S&top Playtest", "Shift+F5", "stop-playtest")],
+    },
     { label: "&View", submenu: [{ role: "toggleDevTools" }] },
   ];
 }

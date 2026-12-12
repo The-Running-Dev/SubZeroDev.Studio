@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Finding } from "../src/shared/contract.ts";
+import type { PortableCampaign } from "@the-running-dev/game-engine";
+import { applyEdit, openCampaign, setText } from "../src/document/index.ts";
+import type { Finding, PendingResult, PlaytestView } from "../src/shared/contract.ts";
 import { countBySeverity, describeFileError, describeStudioError, predatesFormat2 } from "../src/ui/findings.ts";
+import { buildReport, canStartPlaytest, describePlaytestError, isStale, resolveKey } from "../src/ui/playtest.ts";
+import { readHollowMoon } from "./support.ts";
 
 const versionFinding = (found: string, pointer = "/formatVersion"): Finding => ({
   stage: "schema",
@@ -38,5 +42,53 @@ describe("countBySeverity", () => {
   it("counts errors and warnings", () => {
     const warning: Finding = { ...versionFinding("1"), severity: "warning" };
     expect(countBySeverity([versionFinding("1"), warning, warning])).toEqual({ errors: 1, warnings: 2 });
+  });
+});
+
+describe("the playtest pane's rules", () => {
+  const document = readHollowMoon() as unknown as PortableCampaign;
+  const opened = openCampaign("hollow-moon.json", document, "digest");
+  const error: Finding = { stage: "engine", severity: "error", code: "BROKEN", message: "broken", location: null };
+  const warning: Finding = { ...error, severity: "warning" };
+
+  it("S4.3: starts only a checked revision with no error finding", () => {
+    expect(canStartPlaytest(opened, [warning])).toBe(true);
+    expect(canStartPlaytest(opened, [])).toBe(true);
+    expect(canStartPlaytest(opened, [warning, error])).toBe(false);
+    expect(canStartPlaytest(opened, null)).toBe(false);
+    expect(canStartPlaytest(null, [])).toBe(false);
+  });
+
+  it("S4.4: a playtest of an earlier revision is stale", () => {
+    const view = { revision: opened.revision } as PlaytestView;
+    expect(isStale(view, opened)).toBe(false);
+    const edited = applyEdit(opened, setText(opened.document, "/campaign/content/nodes/town/textKey", "Edited."));
+    if (!edited.ok) throw new Error("the edit did not apply");
+    expect(isStale(view, edited.value)).toBe(true);
+    expect(isStale(view, null)).toBe(true);
+  });
+
+  it("labels an action from the started document's strings, or by its key", () => {
+    expect(resolveKey({ "a.label": "Go" }, "a.label")).toBe("Go");
+    expect(resolveKey({}, "a.label")).toBe("a.label");
+  });
+
+  it("builds a report from the form, in the result's terms", () => {
+    const pending: PendingResult = {
+      resultId: "wave",
+      ticket: 7,
+      values: { hp: { type: "int", min: 0, max: 110 }, won: { type: "bool" }, where: { type: "enum", values: ["road", "forest"] } },
+    };
+    expect(buildReport(pending, { hp: " 60 ", won: true, where: "forest" })).toEqual({ resultId: "wave", ticket: 7, values: { hp: 60, won: true, where: "forest" } });
+    // A field the form lacks starts at its lowest; text that is not an integer goes as typed, for the engine to refuse.
+    expect(buildReport(pending, { hp: "6.5" })).toEqual({ resultId: "wave", ticket: 7, values: { hp: "6.5", won: false, where: "road" } });
+  });
+
+  it("says what each playtest error means, and whether the playtest goes on", () => {
+    const refused = describePlaytestError({ kind: "action-refused", result: { ok: false, errors: [{ code: "ACTION_UNKNOWN", messageKey: "k", path: "/x" }], warnings: [], changes: [], messages: [] } as never });
+    expect(refused).toContain("ACTION_UNKNOWN at /x");
+    expect(refused).toContain("continues");
+    expect(describePlaytestError({ kind: "engine-failed", message: "boom" })).toContain("ended: boom");
+    expect(describeStudioError({ kind: "playtest", error: { kind: "no-playtest" } })).toBe("No playtest is running. Start one.");
   });
 });

@@ -68,7 +68,7 @@ export function describeEngineIssue(issue: EngineIssue): string {
   return `${issue.code}${where}${details}`;
 }
 
-function engineFinding(issue: EngineIssue, severity: Finding["severity"]): Finding {
+export function engineFinding(issue: EngineIssue, severity: Finding["severity"]): Finding {
   return { stage: "engine", severity, code: issue.code, message: describeEngineIssue(issue), location: null };
 }
 

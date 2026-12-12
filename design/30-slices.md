@@ -100,23 +100,27 @@ Out of scope: the graph canvas, adding or removing nodes, saving when the file c
               copies.
 
 ## S4 — Play the campaign being edited
-Status: todo
+Status: done
 Delivers: An author plays the campaign they are editing, from inside Studio: they see each scene, pick actions, and
           restart after changing something, without saving first.
-Touches: `engine-host` (`startPlaytest`, `playtestAct`, `stopPlaytest`), `bridge` (the same three), `shell`
-         (invariant 12), `ui` (the playtest pane)
+Touches: `engine-host` (`startPlaytest`, `playtestAct`, `playtestReport`, `stopPlaytest`), `bridge` (the same
+         four), `shell` (invariant 12), `ui` (the playtest pane)
 Depends on: S3
 Acceptance:
   - S4.1 Starting a playtest of Hollow Moon with seed `"studio-s4"` shows the start scene's text exactly as
     `TextClient` renders it for the same campaign and seed under Node.
-  - S4.2 The sequence of actions a test records from Hollow Moon's start to an ending, replayed through
-    `playtestAct`, reaches that ending, and every `PlaytestView.text` matches the Node run step for step.
+  - S4.2 The sequence of actions and result reports a test records from Hollow Moon's start to an ending,
+    replayed through `playtestAct` and `playtestReport`, reaches that ending, and every `PlaytestView.text`
+    matches the Node run step for step.
   - S4.3 The start control is disabled, and `startPlaytest` is never sent, while the current revision has an
     `error` finding (invariant 12).
   - S4.4 An edit during a playtest marks it stale and leaves the running scene unchanged. Restarting uses the new
     revision, reported in `PlaytestView.revision`.
   - S4.5 `playtestAct` with an action the scene does not offer returns `action-refused`, and the playtest continues.
     `playtestAct` with no playtest running returns `no-playtest`.
+  - S4.6 While Hollow Moon waits on an encounter, `PlaytestView.pending` names the result and its values. A report
+    the engine refuses returns `action-refused` and the playtest continues; with no playtest running,
+    `playtestReport` returns `no-playtest`.
 Out of scope: the graph canvas, saving or loading playtest sessions, playtests of included campaigns.
 
 ## S5 — Shape a story on a graph

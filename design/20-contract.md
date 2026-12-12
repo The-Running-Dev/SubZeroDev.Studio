@@ -1,8 +1,8 @@
 # Contract — SubZeroDev.Studio
 
 What every module of [the design](10-design.md) promises. Types named `Portable*`,
-`ValidationError`, `CampaignCheckReport`, `CampaignRef`, `Scene`, `SessionActionResult` and
-`ActionParams` are the engine package's own (`@the-running-dev/game-engine`, the version
+`ValidationError`, `CampaignCheckReport`, `CampaignRef`, `Scene`, `SessionActionResult`,
+`PendingResult`, `ResultReport` and `ActionParams` are the engine package's own (`@the-running-dev/game-engine`, the version
 Studio's release pins), imported, never redeclared.
 
 ## Invariants
@@ -193,6 +193,8 @@ interface EngineHost {
   ): Promise<Result<PlaytestView, PlaytestError>>;
   playtestAct(windowId: string, actionId: string, params?: ActionParams):
     Promise<Result<PlaytestView, PlaytestError>>;
+  playtestReport(windowId: string, report: ResultReport):
+    Promise<Result<PlaytestView, PlaytestError>>;
   stopPlaytest(windowId: string): Promise<void>;
   readonly engineVersion: string;
   readonly schemaEngineVersion: string;
@@ -204,8 +206,14 @@ interface PlaytestView {
   readonly scene: Scene;
   readonly text: string;                 // the TextClient's rendering
   readonly last: SessionActionResult | null;
+  readonly pending: PendingResult | null; // the result the game waits on, from `pendingResult`
 }
 ```
+
+`playtestReport` passes `report` to the playtest's `SessionLayer.reportResult`: in a playtest the
+author stands in for the host that would run an encounter. `TextClient` has no call for a report,
+so after one `text` is its rendering of the scene (`getScene`); after an action it is its
+rendering of the action's result (`submitAction`).
 
 `check` takes `unknown` because it is also the schema check that decides whether a file opens.
 `included` is empty for every campaign without `includes`; `shell` fills it from
@@ -227,6 +235,7 @@ interface StudioApi {
   check(document: PortableCampaign, revision: Revision): Promise<Result<CheckResult, StudioError>>;
   startPlaytest(document: PortableCampaign, revision: Revision, seed?: string): Promise<Result<PlaytestView, StudioError>>;
   playtestAct(actionId: string, params?: ActionParams): Promise<Result<PlaytestView, StudioError>>;
+  playtestReport(report: ResultReport): Promise<Result<PlaytestView, StudioError>>;
   stopPlaytest(): Promise<void>;
   writeLayout(layout: Layout): Promise<Result<void, StudioError>>;
   writeRecovery(document: PortableCampaign): Promise<Result<void, StudioError>>;
@@ -375,8 +384,8 @@ type PlaytestError =
 | Error | Raised when | Retryable | Caller does |
 |---|---|---|---|
 | `not-valid` | `createPlaytest` returns `ok: false` | No | Show its findings |
-| `no-playtest` | `playtestAct` without a running playtest for that window | No | Start one |
-| `action-refused` | `submitAction` returns `ok: false` | No | Show the reasons; the playtest continues |
+| `no-playtest` | `playtestAct` or `playtestReport` without a running playtest for that window | No | Start one |
+| `action-refused` | `submitAction` or `reportResult` returns `ok: false` | No | Show the reasons; the playtest continues |
 | `engine-failed` | The engine throws during a playtest | No | End the playtest; show the message |
 | `host-unavailable` | The `engine-host` process is down | Yes, once automatically, then by the author | Show "checks are not running" with a retry |
 

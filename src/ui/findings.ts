@@ -1,5 +1,6 @@
 // Pure presentation helpers for the findings window: no DOM, so they are unit-tested under Node.
 import type { FileError, Finding, StudioError } from "../shared/contract.js";
+import { describePlaytestError } from "./playtest.js";
 
 /**
  * True when the schema rejected the document's `formatVersion` because it is below 2. The schema
@@ -45,6 +46,8 @@ export function describeStudioError(error: StudioError): string {
     }
     case "already-open":
       return `${error.path} is already open in another window.`;
+    case "playtest":
+      return describePlaytestError(error.error);
   }
 }
 
