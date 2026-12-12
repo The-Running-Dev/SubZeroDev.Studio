@@ -99,7 +99,10 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign --display --verbose=2 "$app" 2>&1 | tee "$RUNNER_TEMP/codesign.txt"
           grep -q '^Signature=adhoc' "$RUNNER_TEMP/codesign.txt"
-          lipo -archs "$app/Contents/MacOS/SubZeroDev Studio" | tee /dev/stderr | grep -q 'x86_64 arm64'
+          archs="$(lipo -archs "$app/Contents/MacOS/SubZeroDev Studio")"
+          echo "Architectures: $archs"
+          case " $archs " in *" x86_64 "*) ;; *) echo "::error::The app has no x86_64 slice."; exit 1 ;; esac
+          case " $archs " in *" arm64 "*) ;; *) echo "::error::The app has no arm64 slice."; exit 1 ;; esac
           echo "STUDIO_EXECUTABLE=$app/Contents/MacOS/SubZeroDev Studio" >> "$GITHUB_ENV"
 
       - name: Open Hollow Moon in the packaged app
@@ -134,11 +137,17 @@ jobs:
           path: packages
           merge-multiple: true
 
+      # The release is created as a draft with every file, then published, so a failed upload never
+      # leaves a public release with some packages missing. A tag with a pre-release part (v1.0.0-rc.1)
+      # is published as a pre-release, which the README's "latest release" link skips.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l packages
           test "$(ls packages | wc -l)" -eq 3
-          gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "SubZeroDev Studio $GITHUB_REF_NAME" --generate-notes
+          prerelease=()
+          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            "${prerelease[@]}" --title "SubZeroDev Studio $GITHUB_REF_NAME" --generate-notes
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

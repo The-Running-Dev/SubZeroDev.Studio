@@ -28,6 +28,10 @@ delete env["ELECTRON_RUN_AS_NODE"];
 const app = await electron.launch({ executablePath: values.executable, env, timeout: 120_000 });
 let failed = true;
 try {
+  // A wrong path to a development Electron would otherwise pass for the package.
+  if (!(await app.evaluate(({ app: electronApp }) => electronApp.isPackaged))) {
+    throw new Error(`${values.executable} is not a packaged Studio.`);
+  }
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [path] })) as typeof dialog.showOpenDialog;
   }, campaign);
