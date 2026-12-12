@@ -57,6 +57,11 @@ async function onMenu(command: MenuCommand): Promise<void> {
 }
 
 async function openFromDialog(): Promise<void> {
+  // Opening replaces the campaign, so it waits for a save to return and be marked on the campaign it wrote.
+  if (saving) {
+    afterSave.push(() => void openFromDialog());
+    return;
+  }
   openButton.disabled = true;
   show("checking", "Opening and checking…", []);
   try {
@@ -87,7 +92,7 @@ function render(opened: Result<OpenedCampaign, StudioError>): void {
   showFindings(findings);
 }
 
-/** A field lost focus with new text: one edit, one undo step. */
+/** A field's text changed: one edit, one undo step. */
 function edited(at: string, text: string): void {
   if (saving) {
     afterSave.push(() => edited(at, text));
@@ -119,7 +124,13 @@ function changed(next: OpenCampaign): void {
 async function check(revision: number): Promise<void> {
   if (campaign === null || campaign.revision !== revision) return;
   const asked = campaign.document;
-  const result = await window.studio.check(asked, revision);
+  let result: Awaited<ReturnType<StudioApi["check"]>>;
+  try {
+    result = await window.studio.check(asked, revision);
+  } catch (error) {
+    if (campaign?.document === asked) show("rejected", `Studio could not check the campaign: ${error instanceof Error ? error.message : String(error)}`, []);
+    return;
+  }
   // An answer for a document the window has moved past is dropped (invariant 9). Comparing the
   // document too keeps a reopened campaign, which starts again at revision 0, from taking an old answer.
   if (!result.ok || !checks.isCurrent(result.value.revision) || campaign?.document !== asked) return;
@@ -162,7 +173,9 @@ function buildEditor(open: OpenCampaign): void {
       const input = multiline ? document.createElement("textarea") : document.createElement("input");
       input.dataset.at = at;
       input.value = textAt(open.document, at);
-      input.addEventListener("change", () => edited(at, input.value));
+      // Every keystroke is an edit, so the verdict follows the typing and nothing is left
+      // uncommitted when Save or Undo comes from the menu while the field has focus.
+      input.addEventListener("input", () => edited(at, input.value));
       fields.set(at, input);
       wrapper.append(caption, input);
       section.append(wrapper);

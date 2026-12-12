@@ -57,7 +57,8 @@ try {
   await waitFor(page, `document.querySelector('[data-at="/campaign/content/nodes/town/textKey"]') !== null && document.title.includes("editable")`);
   const town = `document.querySelector('[data-at="/campaign/content/nodes/town/textKey"]')`;
   report.edit = { titleOpened: await page("document.title") };
-  await page(`(() => { const field = ${town}; field.value = "The town, edited."; field.dispatchEvent(new Event("change")); })()`);
+  // Typed, not committed by leaving the field: Save comes from the menu while the field has focus.
+  await page(`(() => { const field = ${town}; field.focus(); field.value = "The town, edited."; field.dispatchEvent(new Event("input")); })()`);
   report.edit.titleEdited = await page("document.title");
   window.webContents.send("studio:menu-command", "save");
   await waitFor(page, `!document.title.startsWith("●")`);

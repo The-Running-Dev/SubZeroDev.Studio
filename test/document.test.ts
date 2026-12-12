@@ -75,6 +75,10 @@ describe("document: edits and their history", () => {
       // S3.7: no edit leaves a referenced key without its text.
       const missing = referencedKeys(campaign.document).filter((key) => !Object.hasOwn(campaign.document.strings, key));
       expect(missing).toEqual([]);
+      // And no text is left behind that nothing refers to: every key Studio added is referenced.
+      const referenced = new Set(referencedKeys(campaign.document));
+      const orphaned = Object.keys(campaign.document.strings).filter((key) => !Object.hasOwn(original.strings, key) && !referenced.has(key));
+      expect(orphaned).toEqual([]);
     }
     expect(campaign.revision).toBe(200);
     expect(allocated).toBeGreaterThan(0);
