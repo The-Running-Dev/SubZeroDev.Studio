@@ -33,7 +33,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     if (opened.ok) {
       files.opened(windowId, opened.value.path, opened.value.digest);
       // A playtest belongs to the campaign it started from; another campaign ends it.
-      await engineHost.stopPlaytest(windowId);
+      await gate.stop(windowId);
     }
     return opened;
   };
@@ -76,7 +76,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   ipcMain.handle(CHANNELS.playtestReport, async (event, report: unknown): Promise<Result<PlaytestView, StudioError>> =>
     asStudioResult(await engineHost.playtestReport(event.sender.id, report as ResultReport)),
   );
-  ipcMain.handle(CHANNELS.stopPlaytest, (event) => engineHost.stopPlaytest(event.sender.id));
+  ipcMain.handle(CHANNELS.stopPlaytest, (event) => gate.stop(event.sender.id));
 
   app.on("window-all-closed", () => {
     engineHost.dispose();
@@ -91,8 +91,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   const windowId = window.webContents.id;
   window.on("closed", () => {
     files.closed(windowId);
-    gate.closed(windowId);
-    void engineHost.stopPlaytest(windowId);
+    void gate.closed(windowId);
   });
   return { engineHost, window };
 }

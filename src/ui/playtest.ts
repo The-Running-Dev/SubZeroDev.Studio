@@ -52,6 +52,11 @@ export function buildReport(pending: PendingResult, inputs: Readonly<Record<stri
 export function describePlaytestError(error: PlaytestError): string {
   switch (error.kind) {
     case "not-valid":
+      // A check that could not finish is an error too; say why rather than blame the campaign.
+      {
+        const unfinished = error.findings.find((finding) => finding.stage === "internal");
+        if (unfinished) return `The check could not finish, so the campaign cannot be played: ${unfinished.message}`;
+      }
       return "The campaign has errors, so it cannot be played. Fix them and start again.";
     case "no-playtest":
       return "No playtest is running. Start one.";

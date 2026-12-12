@@ -90,5 +90,8 @@ describe("the playtest pane's rules", () => {
     expect(refused).toContain("continues");
     expect(describePlaytestError({ kind: "engine-failed", message: "boom" })).toContain("ended: boom");
     expect(describeStudioError({ kind: "playtest", error: { kind: "no-playtest" } })).toBe("No playtest is running. Start one.");
+    expect(describePlaytestError({ kind: "not-valid", findings: [error] })).toBe("The campaign has errors, so it cannot be played. Fix them and start again.");
+    const lost: Finding = { stage: "internal", severity: "error", code: null, message: "The engine host is not running.", location: null };
+    expect(describePlaytestError({ kind: "not-valid", findings: [lost] })).toBe("The check could not finish, so the campaign cannot be played: The engine host is not running.");
   });
 });

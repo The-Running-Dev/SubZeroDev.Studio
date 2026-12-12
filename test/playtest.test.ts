@@ -163,6 +163,18 @@ describe("playtests", () => {
     expect(await playtests.act(WINDOW + 1, "travel-road")).toEqual({ ok: false, error: { kind: "no-playtest" } });
   });
 
+  it("stopping or restarting one window's playtest leaves another window's running", async () => {
+    const playtests = new Playtests();
+    value(await playtests.start(WINDOW, 0, hollowMoon(), SEED));
+    value(await playtests.start(WINDOW + 1, 0, hollowMoon(), SEED));
+    value(await playtests.start(WINDOW, 1, hollowMoon(), SEED));
+    playtests.stop(WINDOW);
+    expect(await playtests.act(WINDOW, "travel-road")).toEqual({ ok: false, error: { kind: "no-playtest" } });
+    // Still running: an action the scene does not offer is refused, not met with no-playtest.
+    const other = await playtests.act(WINDOW + 1, "no-such-action");
+    expect(!other.ok && other.error.kind).toBe("action-refused");
+  });
+
   it("picks a seed when none is given", async () => {
     const view = value(await new Playtests(() => "chosen").start(WINDOW, 0, hollowMoon()));
     expect(view.seed).toBe("chosen");

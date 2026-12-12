@@ -51,6 +51,8 @@ let playtest: { readonly view: PlaytestView; readonly strings: Readonly<Record<s
 let playing = false;
 /** Moves on whenever the pane's playtest is replaced or ended, so a reply for an earlier one is dropped. */
 let playtestGeneration = 0;
+/** Counts started playtests, so a restart's result form is never the last playtest's. */
+let playtestStart = 0;
 /** What the last playtest call said, when it said more than the scene. */
 let playtestMessage = "";
 
@@ -239,6 +241,7 @@ async function startPlaytest(): Promise<void> {
   if (playing || !canStartPlaytest(campaign, currentFindings) || campaign === null) return;
   const { document: started, revision } = campaign;
   await playtestCall(() => window.studio.startPlaytest(started, revision), (view) => {
+    playtestStart++;
     playtest = { view, strings: started.strings };
   });
 }
@@ -347,12 +350,14 @@ function renderResultForm(pending: PendingResult | null): void {
     resultForm.hidden = true;
     return;
   }
-  // Rebuilt only for a new wait, so a value being typed survives a refused report.
-  if (resultForm.dataset.ticket === String(pending.ticket) && !resultForm.hidden) {
+  // Rebuilt only for a new wait, so a value being typed survives a refused report. A wait is its
+  // playtest's start generation, result and ticket: a restart can wait on the same ticket again.
+  const wait = `${playtestStart}:${pending.resultId}:${pending.ticket}`;
+  if (resultForm.dataset.wait === wait && !resultForm.hidden) {
     for (const control of resultForm.querySelectorAll<HTMLButtonElement>("button")) control.disabled = playing;
     return;
   }
-  resultForm.dataset.ticket = String(pending.ticket);
+  resultForm.dataset.wait = wait;
   resultForm.dataset.resultId = pending.resultId;
   const heading = document.createElement("p");
   heading.textContent = `The game waits on the result "${pending.resultId}". Report how it ended:`;
