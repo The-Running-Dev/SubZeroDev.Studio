@@ -72,3 +72,46 @@ main {
 #editor input {
   font: inherit;
 }
+
+#playtest {
+  margin-top: 16px;
+  padding: 8px 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+#playtest .controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+#playtest[data-stale="true"] #playtest-status {
+  color: #a86b00;
+}
+
+#playtest[data-stale="true"] #playtest-text {
+  opacity: 0.7;
+}
+
+#playtest-text {
+  white-space: pre-wrap;
+  font: inherit;
+}
+
+#playtest-text:empty {
+  display: none;
+}
+
+#playtest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#playtest-result label {
+  display: grid;
+  grid-template-columns: 16em 12em;
+  gap: 12px;
+  padding: 2px 0;
+}

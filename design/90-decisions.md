@@ -4,6 +4,16 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-12 — S4: In a playtest, the author reports the results a host would
+
+Context: Hollow Moon's encounters are fought by its host, not by the engine. The campaign's `awaits` nodes wait on a result the host reports through `SessionLayer.reportResult`, and both of its endings lie behind such reports: `fallen` needs `hp` at 0, which only a wave's report sets, and `beacon-lit` needs `cleared_beacon`, which only the gate and beacon waves or the start import set. The contract's playtest surface submitted actions only, so a playtest stopped at the first encounter and S4.2 could not pass. A breadth-first search over every available action found no ending in 4,299 states.
+
+Chosen: `EngineHost.playtestReport` and `StudioApi.playtestReport` pass a `ResultReport` to the playtest's `SessionLayer`, and `PlaytestView.pending` carries the `PendingResult` the game waits on, so the pane can offer a form for its declared values. A refused report is an `action-refused` error, since the engine commits and refuses a report exactly as it does an action. After a report, `text` is the `TextClient`'s rendering of the scene, because `TextClient` has no report call.
+
+Rejected: A fixture campaign whose ending actions alone reach, for S4.2 only: the contract stays, but an author still cannot play Hollow Moon past its first fight, so S4's own promise fails. Resolving results inside `engine-host` with values Studio chooses: that is a rule of Studio's own, against invariant 11, and the author would never see the outcome they are testing. Handing the window the playtest's whole `SessionLayer`: far more surface than one call needs.
+
+---
+
 ### 2026-12-12 — S3: The window holds edits, undo and redo until a save returns
 
 Context: Saves are serialised and edits made during a save stay dirty (invariant 7). `markSaved` takes no revision: it marks the campaign's current revision as the one on disk. If the revision moved while a save was in flight, the window could not say which revision the file holds; were the change an undo back to the previous save's revision, the window would show clean while the disk held something else.

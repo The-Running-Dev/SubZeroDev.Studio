@@ -14,6 +14,16 @@
     <main>
       <p id="status" data-state="idle" role="status">Open a campaign file to check it.</p>
       <ul id="findings" aria-label="Findings"></ul>
+      <section id="playtest" aria-label="Playtest" data-state="idle">
+        <div class="controls">
+          <button id="playtest-start" type="button" disabled>Start playtest</button>
+          <button id="playtest-stop" type="button" disabled>Stop</button>
+          <span id="playtest-status" role="status"></span>
+        </div>
+        <pre id="playtest-text"></pre>
+        <div id="playtest-actions" aria-label="Actions"></div>
+        <form id="playtest-result" aria-label="Result" hidden></form>
+      </section>
       <div id="editor" aria-label="Story text"></div>
     </main>
   </body>

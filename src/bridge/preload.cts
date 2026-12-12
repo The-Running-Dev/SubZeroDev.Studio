@@ -10,6 +10,10 @@ const studio: StudioApi = {
   openPath: (path) => ipcRenderer.invoke("studio:open-path", path),
   save: (document, revision, overwrite) => ipcRenderer.invoke("studio:save", document, revision, overwrite),
   check: (document, revision) => ipcRenderer.invoke("studio:check", document, revision),
+  startPlaytest: (document, revision, seed) => ipcRenderer.invoke("studio:start-playtest", document, revision, seed),
+  playtestAct: (actionId, params) => ipcRenderer.invoke("studio:playtest-act", actionId, params),
+  playtestReport: (report) => ipcRenderer.invoke("studio:playtest-report", report),
+  stopPlaytest: () => ipcRenderer.invoke("studio:stop-playtest"),
   onMenuCommand: (listener) => {
     // The listener gets the command only, never the IPC event, which would hand the window `sender`.
     const forward = (_event: unknown, command: MenuCommand) => listener(command);

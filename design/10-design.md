@@ -90,9 +90,10 @@ source stage (`parse`, `schema`, `include`, `engine`, `reachability` or `interna
 the document where one can be resolved. Findings for an older revision are replaced, never merged.
 
 **Playtest.** One per window at most, started from a single revision whose findings hold no
-errors. It wraps the engine's `createPlaytest` and its `TextClient`. An edit after the playtest
-starts marks it *stale*; it keeps running on the old revision until the author restarts it. It
-is never persisted.
+errors. It wraps the engine's `createPlaytest` and its `TextClient`. Where the game waits on a
+result its host reports, such as an encounter the engine does not run, the author reports it. An
+edit after the playtest starts marks it *stale*; it keeps running on the old revision until the
+author restarts it. It is never persisted.
 
 **Recovery copy** (*persisted*: under the app's user-data folder). The current document of a
 dirty window, written at most every 30 seconds. It is deleted on save, and on closing with
@@ -109,7 +110,7 @@ needed to open a campaign.
 | `ui` | each window | Views: graph canvas, forms, findings panel, playtest pane, menus' window side | `document`, `bridge` types | nothing; it is the top |
 | `bridge` | preload and main | The only channel between a window and the main process: typed requests, replies and events | nothing | `StudioApi` (window side), the channel definitions (main side) |
 | `files` | main | Reading and writing campaign, layout, recovery and settings files; watching the open file | Node's file system | `openCampaignFile`, `saveCampaignFile`, `findIncludedCampaigns`, layout, recovery and settings functions |
-| `engine-host` | its own background process | Running checks and playtests | the engine package, the JSON Schema validator, the vendored campaign schema | `check`, `startPlaytest`, `playtestAct`, `stopPlaytest` |
+| `engine-host` | its own background process | Running checks and playtests | the engine package, the JSON Schema validator, the vendored campaign schema | `check`, `startPlaytest`, `playtestAct`, `playtestReport`, `stopPlaytest` |
 | `shell` | main | App lifecycle, windows, native menus and dialogs, one instance per machine, updates, routing `bridge` calls | `files`, `engine-host` (it starts the process), `bridge` | nothing; it is the top on the main side |
 
 Dependency direction: `ui → document`, `ui → bridge`; `shell → files`, `shell → engine-host`,
@@ -172,7 +173,8 @@ no errors.
    (`fromPortable`), then calls `createPlaytest` with all of them and starts a session through its
    `TextClient`.
 2. The playtest pane shows the scene and its actions. Choosing an action calls `submitAction`,
-   and the new scene comes back.
+   and the new scene comes back. When the game waits on a result its host reports, the pane also
+   shows a form for the values the `PendingResult` declares; sending it calls `reportResult`.
 3. An edit marks the playtest stale. Restarting it begins a new playtest from the current
    revision.
 

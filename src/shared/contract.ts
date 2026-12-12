@@ -1,9 +1,17 @@
 // The contract's shared types (design/20-contract.md). Engine types are imported, never redeclared.
 // Only the pieces a landed slice uses are declared here; later slices add theirs.
 import type { CampaignCheckReport } from "@the-running-dev/game-engine/authoring";
-import type { LocKey, PortableCampaign } from "@the-running-dev/game-engine";
+import type {
+  ActionParams,
+  LocKey,
+  PendingResult,
+  PortableCampaign,
+  ResultReport,
+  Scene,
+  SessionActionResult,
+} from "@the-running-dev/game-engine";
 
-export type { CampaignCheckReport, LocKey, PortableCampaign };
+export type { ActionParams, CampaignCheckReport, LocKey, PendingResult, PortableCampaign, ResultReport, Scene, SessionActionResult };
 
 export type Revision = number;
 
@@ -107,20 +115,43 @@ export interface SavedCampaign {
   readonly revision: Revision;
 }
 
+export interface PlaytestView {
+  readonly revision: Revision;
+  readonly seed: string;
+  readonly scene: Scene;
+  /** The TextClient's rendering: of the action's result after an action, of the scene otherwise. */
+  readonly text: string;
+  readonly last: SessionActionResult | null;
+  /** The result the game waits on, from `pendingResult`. */
+  readonly pending: PendingResult | null;
+}
+
+export type PlaytestError =
+  | { readonly kind: "not-valid"; readonly findings: readonly Finding[] }
+  | { readonly kind: "no-playtest" }
+  | { readonly kind: "action-refused"; readonly result: SessionActionResult }
+  | { readonly kind: "engine-failed"; readonly message: string }
+  | { readonly kind: "host-unavailable" };
+
 export type MenuCommand =
   | "new-story-graph" | "open" | "save" | "save-as" | "undo" | "redo"
   | "start-playtest" | "stop-playtest" | "close";
 
 export type StudioError =
   | { readonly kind: "file"; readonly error: FileError }
+  | { readonly kind: "playtest"; readonly error: PlaytestError }
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
   | { readonly kind: "already-open"; readonly path: string };
 
-/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`; later slices add the rest. */
+/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls; later slices add the rest. */
 export interface StudioApi {
   openDialog(): Promise<Result<OpenedCampaign | null, StudioError>>;
   openPath(path: string): Promise<Result<OpenedCampaign, StudioError>>;
   save(document: PortableCampaign, revision: Revision, overwrite: boolean): Promise<Result<SavedCampaign, StudioError>>;
   check(document: PortableCampaign, revision: Revision): Promise<Result<CheckResult, StudioError>>;
+  startPlaytest(document: PortableCampaign, revision: Revision, seed?: string): Promise<Result<PlaytestView, StudioError>>;
+  playtestAct(actionId: string, params?: ActionParams): Promise<Result<PlaytestView, StudioError>>;
+  playtestReport(report: ResultReport): Promise<Result<PlaytestView, StudioError>>;
+  stopPlaytest(): Promise<void>;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
 }

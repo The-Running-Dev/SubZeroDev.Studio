@@ -3,9 +3,10 @@ import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
 import { startEngineHost, type EngineHost } from "../engine-host/client.js";
 import { CHANNELS, EVENTS } from "../bridge/channels.js";
 import { saveCampaignFile } from "../files/save.js";
-import type { CheckResult, OpenedCampaign, Result, SavedCampaign, StudioError } from "../shared/contract.js";
+import type { ActionParams, CheckResult, OpenedCampaign, PlaytestView, Result, ResultReport, SavedCampaign, StudioError } from "../shared/contract.js";
 import { menuTemplate } from "./menu.js";
 import { openCampaign } from "./open.js";
+import { asStudioResult, PlaytestGate } from "./playtests.js";
 import { WindowFiles } from "./saves.js";
 
 export interface StudioOptions {
@@ -25,10 +26,15 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   const chooseFile = options.chooseFile ?? chooseWithDialog;
 
   const files = new WindowFiles(saveCampaignFile);
+  const gate = new PlaytestGate(engineHost);
 
   const open = async (windowId: number, path: string): Promise<Result<OpenedCampaign, StudioError>> => {
-    const opened = await openCampaign(path, (document) => engineHost.check(windowId, 0, document));
-    if (opened.ok) files.opened(windowId, opened.value.path, opened.value.digest);
+    const opened = await openCampaign(path, (document) => gate.check(windowId, 0, document));
+    if (opened.ok) {
+      files.opened(windowId, opened.value.path, opened.value.digest);
+      // A playtest belongs to the campaign it started from; another campaign ends it.
+      await gate.stop(windowId);
+    }
     return opened;
   };
 
@@ -53,9 +59,24 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     files.save(event.sender.id, document as OpenedCampaign["document"], typeof revision === "number" ? revision : 0, overwrite === true),
   );
   ipcMain.handle(CHANNELS.check, async (event, document: unknown, revision: unknown): Promise<Result<CheckResult, StudioError>> => {
-    const result = await engineHost.check(event.sender.id, typeof revision === "number" ? revision : 0, document);
+    const result = await gate.check(event.sender.id, typeof revision === "number" ? revision : 0, document);
     return { ok: true, value: result };
   });
+  ipcMain.handle(CHANNELS.startPlaytest, (event, document: unknown, revision: unknown, seed: unknown): Promise<Result<PlaytestView, StudioError>> =>
+    gate.start(
+      event.sender.id,
+      document as OpenedCampaign["document"],
+      typeof revision === "number" ? revision : 0,
+      typeof seed === "string" ? seed : undefined,
+    ),
+  );
+  ipcMain.handle(CHANNELS.playtestAct, async (event, actionId: unknown, params: unknown): Promise<Result<PlaytestView, StudioError>> =>
+    asStudioResult(await engineHost.playtestAct(event.sender.id, String(actionId), params === undefined || params === null ? undefined : (params as ActionParams))),
+  );
+  ipcMain.handle(CHANNELS.playtestReport, async (event, report: unknown): Promise<Result<PlaytestView, StudioError>> =>
+    asStudioResult(await engineHost.playtestReport(event.sender.id, report as ResultReport)),
+  );
+  ipcMain.handle(CHANNELS.stopPlaytest, (event) => gate.stop(event.sender.id));
 
   app.on("window-all-closed", () => {
     engineHost.dispose();
@@ -68,7 +89,10 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
 
   const window = createWindow();
   const windowId = window.webContents.id;
-  window.on("closed", () => files.closed(windowId));
+  window.on("closed", () => {
+    files.closed(windowId);
+    void gate.closed(windowId);
+  });
   return { engineHost, window };
 }
 
