@@ -1,17 +1,28 @@
 // The application menu. Its items that act on a campaign do nothing in the main process: they tell
-// the focused window, which owns the campaign and its history, through `EVENTS.menuCommand`.
-import type { MenuItemConstructorOptions } from "electron";
+// the window they were chosen in, which owns the campaign and its history, through `EVENTS.menuCommand`.
+import type { BaseWindow, MenuItemConstructorOptions } from "electron";
 import type { MenuCommand } from "../shared/contract.js";
 
-export function menuTemplate(send: (command: MenuCommand) => void, platform: NodeJS.Platform): MenuItemConstructorOptions[] {
-  const command = (label: string, accelerator: string, name: MenuCommand): MenuItemConstructorOptions => ({ label, accelerator, click: () => send(name) });
+/**
+ * `send` gets the window Electron says the item was chosen in, when it says one. Each item's id is its
+ * command, so a script can find and choose it the way a person does.
+ */
+export function menuTemplate(send: (command: MenuCommand, window: BaseWindow | undefined) => void, platform: NodeJS.Platform): MenuItemConstructorOptions[] {
+  const command = (label: string, accelerator: string, name: MenuCommand): MenuItemConstructorOptions => ({
+    id: name,
+    label,
+    accelerator,
+    click: (_item, window) => send(name, window),
+  });
   return [
     ...(platform === "darwin" ? [{ role: "appMenu" } as const] : []),
     {
       label: "&File",
       submenu: [
+        command("&New Story…", "CmdOrCtrl+N", "new-story-graph"),
         command("&Open…", "CmdOrCtrl+O", "open"),
         command("&Save", "CmdOrCtrl+S", "save"),
+        command("Save &As…", "Shift+CmdOrCtrl+S", "save-as"),
         { type: "separator" },
         platform === "darwin" ? { role: "close" } : { role: "quit" },
       ],

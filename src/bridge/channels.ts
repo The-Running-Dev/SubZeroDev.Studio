@@ -6,6 +6,7 @@ export const CHANNELS = {
   openDialog: "studio:open-dialog",
   openPath: "studio:open-path",
   save: "studio:save",
+  saveAs: "studio:save-as",
   check: "studio:check",
   startPlaytest: "studio:start-playtest",
   playtestAct: "studio:playtest-act",

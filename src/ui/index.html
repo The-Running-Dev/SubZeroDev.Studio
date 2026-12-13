@@ -9,7 +9,14 @@
   </head>
   <body>
     <header>
+      <button id="new" type="button">New story…</button>
       <button id="open" type="button">Open campaign…</button>
+      <form id="new-story" aria-label="New story" hidden>
+        <label><span>Id</span><input id="new-story-id" name="id" required pattern="[a-z0-9][a-z0-9\-]*" value="story" /></label>
+        <label><span>Title</span><input id="new-story-title" name="title" required value="New story" /></label>
+        <button id="new-story-create" type="submit">Create</button>
+        <button id="new-story-cancel" type="button">Cancel</button>
+      </form>
     </header>
     <main>
       <p id="status" data-state="idle" role="status">Open a campaign file to check it.</p>
@@ -29,6 +36,7 @@
           <button id="scene-add" type="button" disabled>Add scene</button>
           <button id="scene-remove" type="button" disabled>Remove scene</button>
           <button id="choice-add" type="button" disabled>Add choice</button>
+          <button id="ending-add" type="button" disabled>Add ending</button>
           <span id="graph-selection"></span>
         </div>
         <div class="canvas"><svg id="graph-canvas" role="img" aria-label="Story graph canvas"></svg></div>

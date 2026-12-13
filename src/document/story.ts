@@ -28,6 +28,28 @@ export function addScene(document: PortableCampaign, nodeId: string): Edit {
   };
 }
 
+/** The first of `ending`, `ending-2`, `ending-3`… that no node has. */
+export function newEndingId(document: PortableCampaign): string {
+  const nodes = nodesOf(document);
+  if (!Object.hasOwn(nodes, "ending")) return "ending";
+  for (let suffix = 2; ; suffix++) if (!Object.hasOwn(nodes, `ending-${suffix}`)) return `ending-${suffix}`;
+}
+
+/**
+ * A new ending scene, its ending id the node's id and its text key allocated as `<campaign id>.<node
+ * id>.text`. Until a choice goes to it, reachability reports it unreachable.
+ */
+export function addEnding(document: PortableCampaign, nodeId: string): Edit {
+  const textKey = allocateKey(document, nodeId, "text");
+  return {
+    label: `Add ending ${nodeId}`,
+    operations: [
+      { op: "add", path: nodePointer(nodeId), value: { id: nodeId, kind: "ending", textKey, endingId: nodeId } },
+      { op: "add", path: stringPointer(textKey), value: "" },
+    ],
+  };
+}
+
 /**
  * Removes a scene. Transitions into it are left as they are, so the engine reports each as a dangling
  * reference until it is pointed elsewhere; the scene's own keys go with it when this window allocated

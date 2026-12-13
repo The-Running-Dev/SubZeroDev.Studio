@@ -1,6 +1,6 @@
 import { graphs, includeTargets, LAYOUT_WARNING } from "../document/graph.js";
-import { applyEdit, markSaved, openCampaign, redo, setText, undo } from "../document/index.js";
-import { addChoice, addScene, newSceneId, removeChoice, removeScene, setGoto } from "../document/story.js";
+import { applyEdit, markSaved, newStoryGraphCampaign, openCampaign, redo, setText, undo } from "../document/index.js";
+import { addChoice, addEnding, addScene, newEndingId, newSceneId, removeChoice, removeScene, setGoto } from "../document/story.js";
 import type {
   CheckResult,
   Edit,
@@ -30,6 +30,10 @@ declare global {
 }
 
 const openButton = element<HTMLButtonElement>("open");
+const newButton = element<HTMLButtonElement>("new");
+const newForm = element<HTMLFormElement>("new-story");
+const newId = element<HTMLInputElement>("new-story-id");
+const newTitle = element<HTMLInputElement>("new-story-title");
 const status = element<HTMLParagraphElement>("status");
 const list = element<HTMLUListElement>("findings");
 const editor = element<HTMLElement>("editor");
@@ -43,6 +47,7 @@ const resultForm = element<HTMLFormElement>("playtest-result");
 const addSceneButton = element<HTMLButtonElement>("scene-add");
 const removeSceneButton = element<HTMLButtonElement>("scene-remove");
 const addChoiceButton = element<HTMLButtonElement>("choice-add");
+const addEndingButton = element<HTMLButtonElement>("ending-add");
 const selection = element<HTMLSpanElement>("graph-selection");
 const canvas = createCanvas(document.getElementById("graph-canvas") as unknown as SVGSVGElement, {
   select: (nodeId) => select(nodeId, true),
@@ -87,6 +92,13 @@ const checks = createCheckScheduler((revision) => void check(revision), {
 });
 
 openButton.addEventListener("click", () => void openFromDialog());
+newButton.addEventListener("click", () => askNewStory());
+newForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  newForm.hidden = true;
+  startNewStory(newId.value, newTitle.value);
+});
+element<HTMLButtonElement>("new-story-cancel").addEventListener("click", () => (newForm.hidden = true));
 startButton.addEventListener("click", () => void startPlaytest());
 stopButton.addEventListener("click", () => void stopPlaytest());
 addSceneButton.addEventListener("click", () =>
@@ -105,6 +117,12 @@ addChoiceButton.addEventListener("click", () => {
   const nodeId = selected;
   if (nodeId !== null) structural((open) => ({ edit: addChoice(open.document, nodeId, nodeId) }));
 });
+addEndingButton.addEventListener("click", () =>
+  structural((open) => {
+    const nodeId = newEndingId(open.document);
+    return { edit: addEnding(open.document, nodeId), then: () => select(nodeId, true) };
+  }),
+);
 resultForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void reportResult();
@@ -119,8 +137,12 @@ async function onMenu(command: MenuCommand): Promise<void> {
   switch (command) {
     case "open":
       return openFromDialog();
+    case "new-story-graph":
+      return askNewStory();
     case "save":
-      return save();
+      return save(campaign?.path === null);
+    case "save-as":
+      return save(true);
     case "undo":
       if (campaign?.canUndo) changed(undo(campaign));
       return;
@@ -176,6 +198,33 @@ function render(opened: Result<OpenedCampaign, StudioError>): void {
   endPlaytest("");
   buildEditor(campaign);
   showFindings({ ...findings, findings: currentFindings });
+}
+
+/** Shows the form that names a new story. Its Create button starts it. */
+function askNewStory(): void {
+  newForm.hidden = false;
+  newId.focus();
+  newId.select();
+}
+
+/**
+ * Replaces the window's campaign with a new story-graph campaign that has no file yet. Like opening, it
+ * waits for a save in flight, and ends the playtest, which belongs to the campaign it started from.
+ */
+function startNewStory(id: string, title: string): void {
+  if (saving) {
+    afterSave.push(() => startNewStory(id, title));
+    return;
+  }
+  checks.dispose();
+  campaign = newStoryGraphCampaign(id, title);
+  layoutWarning = null;
+  placed = new Map();
+  selected = null;
+  endPlaytest("");
+  void window.studio.stopPlaytest();
+  buildEditor(campaign);
+  changed(campaign);
 }
 
 /** A field's text changed: one edit, one undo step. */
@@ -249,16 +298,19 @@ async function check(revision: number): Promise<void> {
   showFindings(result.value);
 }
 
-async function save(): Promise<void> {
+/** Saves over the window's file, or, with `asNew`, where the author picks: a new campaign has no file yet. */
+async function save(asNew: boolean): Promise<void> {
   if (campaign === null || saving) return;
   saving = true;
   const { document, revision } = campaign;
   try {
-    const saved = await window.studio.save(document, revision, false);
+    const saved = asNew ? await window.studio.saveAs(document, revision) : await window.studio.save(document, revision, false);
     if (!saved.ok) {
       show("rejected", describeStudioError(saved.error), displayed(currentFindings ?? []));
       return;
     }
+    // A cancelled dialog wrote nothing: the window keeps its file, if it had one, and stays dirty.
+    if (saved.value === null) return;
     // Nothing changes the campaign while saving, so the revision written is still current.
     if (campaign.revision === saved.value.revision) campaign = markSaved(campaign, saved.value.path, saved.value.digest);
     updateTitle();
@@ -307,6 +359,7 @@ function renderGraph(): void {
   addSceneButton.disabled = graph === null;
   removeSceneButton.disabled = kind === null;
   addChoiceButton.disabled = kind !== "choice";
+  addEndingButton.disabled = graph === null;
   selection.textContent = selected === null ? "" : `Selected: ${selected}`;
   for (const section of editor.querySelectorAll<HTMLElement>("section[data-node-id]")) {
     if (section.dataset.nodeId === selected) section.dataset.selected = "true";
@@ -391,7 +444,7 @@ function choiceControls(
 function showFindings(result: CheckResult): void {
   const shown = displayed(result.findings);
   const { errors, warnings } = countBySeverity(shown);
-  show("opened", `${campaign?.path ?? ""}: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`, shown);
+  show("opened", `${campaign === null ? "" : (campaign.path ?? "New campaign")}: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`, shown);
   updateTitle();
   renderPlaytest();
 }

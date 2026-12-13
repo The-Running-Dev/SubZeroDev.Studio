@@ -13,6 +13,8 @@ import { WindowFiles } from "./saves.js";
 export interface StudioOptions {
   /** Picks the file `openDialog` opens. Tests replace the native dialog with this. */
   readonly chooseFile?: (window: BrowserWindow) => Promise<string | null>;
+  /** Picks the file `saveAs` writes, suggesting `suggestedName`. Tests replace the native dialog with this. */
+  readonly chooseSavePath?: (window: BrowserWindow, suggestedName: string) => Promise<string | null>;
 }
 
 export interface Studio {
@@ -25,6 +27,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   await app.whenReady();
   const engineHost = startEngineHost();
   const chooseFile = options.chooseFile ?? chooseWithDialog;
+  const chooseSavePath = options.chooseSavePath ?? chooseSaveWithDialog;
 
   const files = new WindowFiles(saveCampaignFile);
   const gate = new PlaytestGate(engineHost, (windowId) => files.pathOf(windowId));
@@ -59,6 +62,17 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     // The window sends the document it holds; `files` writes it as it is, and the engine host checks it separately.
     files.save(event.sender.id, document as OpenedCampaign["document"], typeof revision === "number" ? revision : 0, overwrite === true),
   );
+  ipcMain.handle(CHANNELS.saveAs, async (event, document: unknown, revision: unknown): Promise<Result<SavedCampaign | null, StudioError>> => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    let path: string | null = null;
+    try {
+      path = window ? await chooseSavePath(window, suggestedFileName(document)) : null;
+    } catch (error) {
+      // As with opening: a dialog that fails chose nothing, and nothing is written.
+      console.error(error);
+    }
+    return files.saveAs(event.sender.id, path, document as OpenedCampaign["document"], typeof revision === "number" ? revision : 0);
+  });
   ipcMain.handle(CHANNELS.check, async (event, document: unknown, revision: unknown): Promise<Result<CheckResult, StudioError>> => {
     const result = await gate.check(event.sender.id, typeof revision === "number" ? revision : 0, document);
     return { ok: true, value: result };
@@ -86,7 +100,12 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   });
 
   Menu.setApplicationMenu(
-    Menu.buildFromTemplate(menuTemplate((command) => BrowserWindow.getFocusedWindow()?.webContents.send(EVENTS.menuCommand, command), process.platform)),
+    Menu.buildFromTemplate(
+      menuTemplate((command, chosenIn) => {
+        const target = chosenIn instanceof BrowserWindow ? chosenIn : BrowserWindow.getFocusedWindow();
+        target?.webContents.send(EVENTS.menuCommand, command);
+      }, process.platform),
+    ),
   );
 
   const window = createWindow();
@@ -130,6 +149,22 @@ async function chooseWithDialog(window: BrowserWindow): Promise<string | null> {
     filters: [{ name: "Campaigns", extensions: ["json"] }],
   });
   return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+}
+
+async function chooseSaveWithDialog(window: BrowserWindow, suggestedName: string): Promise<string | null> {
+  const chosen = await dialog.showSaveDialog(window, {
+    title: "Save campaign as",
+    defaultPath: suggestedName,
+    filters: [{ name: "Campaigns", extensions: ["json"] }],
+  });
+  return chosen.canceled || chosen.filePath === "" ? null : chosen.filePath;
+}
+
+/** `<campaign id>.campaign.json`, the name the engine's own campaigns use, or a plain one when the id is not usable. */
+export function suggestedFileName(document: unknown): string {
+  const campaign = typeof document === "object" && document !== null ? (document as { campaign?: { id?: unknown } }).campaign : undefined;
+  const id = typeof campaign?.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(campaign.id) ? campaign.id : "campaign";
+  return `${id}.campaign.json`;
 }
 
 function notFound(path: string): Result<OpenedCampaign, StudioError> {

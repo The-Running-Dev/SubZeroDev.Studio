@@ -179,7 +179,7 @@ Out of scope: editing the included campaign from the including one's window, sea
               campaign's own.
 
 ## S8 — Start a story from nothing
-Status: todo
+Status: done
 Delivers: A writer who doesn't code creates a new story in Studio, writes its scenes and choices in forms, saves it,
           and plays it, without ever opening a code or JSON file.
 Touches: `document` (`newStoryGraphCampaign`), `bridge` (`saveAs`), `shell` (the New menu and the save dialog),

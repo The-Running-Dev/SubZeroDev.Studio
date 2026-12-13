@@ -4,6 +4,46 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-13 — S8: An author adds an ending with an Add ending button and `addEnding`
+
+Context: S8.3 asks for a campaign with two endings made through forms, but the contract's story functions add only choice scenes (`addScene`), and nothing turns a scene into an ending.
+
+Chosen: `addEnding(document, nodeId)` and `newEndingId(document)` in `document/story.ts`, beside `addScene` and built the same way: one undoable edit that adds an ending node whose `endingId` is its node id, and its empty text string. An Add ending button beside Add scene calls it and selects the new ending. Both are listed under the PR's "Differs from design".
+
+Rejected: A control that changes a scene's kind: changing kind has to drop or invent choices, outcomes and ending ids, and that is a larger edit with its own undo questions. Only the template's one ending: S8.3 needs two.
+
+---
+
+### 2026-12-13 — S8: The new-story template has words in it and is version 0.1.0
+
+Context: S8.1 asks for zero `error` findings at every stage. A catalog with empty title, description or content notice, or a scene with no text, is the kind of thing a later check could call an error.
+
+Chosen: Placeholder words: the description "<title>, a new story.", duration "Short", content notice "None.", start text "The story begins.", a choice "Go on", and the ending "The end.". Version "0.1.0", since the campaign is unpublished. The template's string keys are `<id>.<entity>.<field>` and are not recorded as this window's allocations, so removing a template scene keeps its strings, as removing an opened campaign's scene does.
+
+Rejected: Empty strings: they pass today, but nothing promises they keep passing, and the author would face a blank page with no hint what goes where. Version "1.0.0": it claims a release that has not happened.
+
+---
+
+### 2026-12-13 — S8: New Story leaves the main process's file for the window alone until the first save
+
+Context: The main process remembers each window's file (`WindowFiles`) for Save and for finding a campaign's includes. After New Story, it still names the campaign opened before.
+
+Chosen: No new channel to clear it. The window sends every save of a campaign with no path through `saveAs`, which replaces the file on success; a new campaign has no includes to find; and the playtest gate reuses a check only when the revision and the document text both match, so the old campaign's check is never taken for the new one.
+
+Rejected: A `studio:new` channel that clears the file: it is an interface the contract does not have, for a state no call can observe.
+
+---
+
+### 2026-12-13 — S8: Menu items carry their command as an id and go to the window they were chosen in
+
+Context: S8.3 drives New Story and Save from the menus with Playwright. The menu sent each command to `BrowserWindow.getFocusedWindow()`, which is null when nothing has OS focus, as on a CI runner under xvfb.
+
+Chosen: Each command item's `id` is its `MenuCommand`, and its click sends to the window Electron passes, falling back to the focused one. The script chooses an item with `Menu.getApplicationMenu().getMenuItemById(id).click(undefined, window, window.webContents)`, which is what Electron does for a click on the menu bar. New Story asks for the id and title in a small form in the page, since Electron has no prompt dialog.
+
+Rejected: Sending `studio:menu-command` straight to the page, as the S3 probe does: it skips the menu, which S8.3 says to use. Focusing the window first: focus is not reliable without a window manager.
+
+---
+
 ### 2026-12-13 — S7: An `include` finding has no code and points at the include that names it
 
 Context: The contract's `include` stage reports an included campaign that is missing, ambiguous, unreadable or fails the schema. None of these come from an engine function, so there is no engine code to carry, and invariant 11 forbids inventing one.
