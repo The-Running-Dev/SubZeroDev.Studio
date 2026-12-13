@@ -1,11 +1,11 @@
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { CampaignRef, IncludeResolution } from "../shared/contract.js";
 import { fileError } from "./open.js";
 
 /**
  * Invariant 16: each reference resolves to the one `.json` file in the campaign's own folder whose
- * `campaign.id` and `campaign.version` equal it. None is `missing`; more than one is `ambiguous`. A
+ * `campaign.id` and `campaign.version` equal it, other than the campaign's own. None is `missing`; more than one is `ambiguous`. A
  * file that cannot be read or is not JSON names no campaign, so it matches nothing. A folder that
  * cannot be listed is that file error for every reference.
  */
@@ -21,6 +21,8 @@ export async function findIncludedCampaigns(campaignPath: string, refs: readonly
   const candidates: { path: string; document: unknown; ref: CampaignRef }[] = [];
   for (const name of names.sort()) {
     const path = join(folder, name);
+    // The campaign is never its own include; naming itself is a cycle, not a match.
+    if (resolve(path) === resolve(campaignPath)) continue;
     const document = await readJson(path);
     const ref = campaignRefOf(document);
     if (ref !== null) candidates.push({ path, document, ref });

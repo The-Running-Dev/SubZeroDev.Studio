@@ -55,7 +55,9 @@ export class PlaytestGate {
     return this.#inOrder(windowId, async () => {
       const text = JSON.stringify(document);
       const known = this.#checked.get(windowId);
-      const checked = known !== undefined && known.revision === revision && known.text === text ? known : await this.#check(windowId, revision, document, this.#pathOf(windowId));
+      // An include finding is about files beside the campaign, which change without a new revision.
+      const reusable = known !== undefined && known.revision === revision && known.text === text && !known.result.findings.some((finding) => finding.stage === "include");
+      const checked = reusable ? known : await this.#check(windowId, revision, document, this.#pathOf(windowId));
       if (checked.result.findings.some((finding) => finding.severity === "error")) {
         // The window ends its playtest on a refusal, so the host's ends too.
         await this.#host.stopPlaytest(windowId);

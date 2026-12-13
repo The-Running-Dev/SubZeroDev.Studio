@@ -28,7 +28,7 @@ Rejected: Skipping reachability for an including campaign: an author of a town t
 
 Context: Invariant 12 lets a playtest start only from a clean revision, and the gate reuses the check of an unchanged revision instead of checking again. The included campaigns are files beside the campaign, and they can change between the check and the start.
 
-Chosen: The gate remembers the included documents with the check, and `startPlaytest` gets those. The gate finds included campaigns through the window's path; `open` passes the path itself, because the window does not hold it until the check has run. A campaign not yet saved has no folder, so each of its includes is `missing`.
+Chosen: The gate remembers the included documents with the check, and `startPlaytest` gets those. The gate finds included campaigns through the window's path; `open` passes the path itself, because the window does not hold it until the check has run. A campaign not yet saved has no folder, so each of its includes is `missing`. A check that gave an `include` finding is never reused: the files it is about change without a new revision, so a start looks again.
 
 Rejected: Finding the included campaigns again at start: the playtest could then run a module the check never saw. Leaving an unsaved campaign's includes to the engine: it would report `include_missing` as an `engine` finding, a different stage for the same cause than a saved one.
 

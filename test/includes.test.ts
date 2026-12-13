@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildValidatedContentRegistry, fromPortable } from "@the-running-dev/game-engine";
 import { graphs, includeTargets } from "../src/document/graph.ts";
@@ -48,6 +48,13 @@ describe("findIncludedCampaigns (invariant 16)", () => {
     const later = { ...module, campaign: { ...module.campaign, version: "2.0.0" } };
     const folder = writeFiles({ "town.json": json(host), "errand.json": json(later) });
     expect(await findIncludedCampaigns(join(folder, "town.json"), [MODULE_REF])).toEqual([{ found: false, ref: MODULE_REF, reason: "missing" }]);
+  });
+
+  it("never matches the campaign's own file", async () => {
+    const { host } = includeFixtures();
+    const folder = writeFiles({ "town.json": json(host) });
+    const own = { id: host.campaign.id, version: host.campaign.version };
+    expect(await findIncludedCampaigns(join(folder, "town.json"), [own])).toEqual([{ found: false, ref: own, reason: "missing" }]);
   });
 
   it("reports a folder it cannot read as a file error for every reference", async () => {
@@ -119,6 +126,14 @@ describe("S7: a campaign that includes another", () => {
     const { host } = includeFixtures();
     expect(includeTargets(host)).toEqual([{ alias: "errand", label: `errand (includes "${INCLUDE_MODULE_ID}" ${INCLUDE_MODULE_VERSION})` }]);
     expect(graphs(host)[0]?.nodes.map((node) => node.id)).toEqual(["square", "home"]);
+  });
+
+  it("a start after an include error looks for the files again, since they change without a new revision", async () => {
+    const { folder, hostPath, host, module } = folderWith({}, false);
+    const { gate } = inProcessGate(hostPath);
+    expect(stages((await gate.check(1, 1, host)).findings)).toEqual(["include error"]);
+    writeFileSync(join(folder, "errand.json"), json(module));
+    expect((await gate.start(1, host, 1, "seed")).ok).toBe(true);
   });
 
   it("a campaign not saved yet has no folder, so its include is missing rather than left to the engine", async () => {
