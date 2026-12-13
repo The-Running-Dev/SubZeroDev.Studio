@@ -10,7 +10,12 @@ design's riskiest bets first:
 Fixtures used throughout:
 - **Hollow Moon** is the engine package's own `campaigns/hollow-moon.campaign.json` (story-graph,
   724 KB).
-- **The world fixture** is `buildWorldGraphMvpCampaign` passed through `toPortable`.
+- **The world fixture** is `buildWorldGraphMvpCampaign` passed through `toPortable`: one 5×3 sand
+  map, one scenario, one kiosk.
+- **The layout fixture** is a small world source in Studio's tests, built with
+  `buildWorldGraphCampaign` and passed through `toPortable`. It has at least two terrains, one
+  scenery definition, an explicit map with zones and edges that two scenarios share, and a
+  second, orthogonal map that no scenario uses.
 - **The simulation fixture** is a small simulation source in Studio's tests, built with
   `buildSimulationCampaign` and passed through `toPortable`.
 - **The include fixtures** are a story-graph campaign that includes one module, written beside the
@@ -229,21 +234,35 @@ Acceptance:
     removes it from the list.
 Out of scope: merging an outside change with unsaved edits, file locking.
 
-## S11 — Edit a world as a map of places
+## S11 — Lay out a world's map
 Status: todo
-Delivers: An author opens a world campaign, sees its places joined by connections, edits them on the canvas and in
-          forms, saves, and plays it.
-Touches: `document` (`graphs` for world graphs, their edits), `ui`
+Delivers: An author opens a world campaign, sees each scenario's map with what stands on it, places and moves
+          buildings and scenery, paints terrain and zones, marks spawns and exits, draws paths on an explicit map,
+          saves, and advances a playtest a tick at a time.
+Touches: `document` (`maps`, the map and placement edits), `ui` (map editor, scenario selector, the playtest's
+         "Advance 1 tick")
 Depends on: S6
 Acceptance:
-  - S11.1 `graphs(worldFixture)` returns one `world` projection whose nodes and edges equal the fixture's locations
-    and connections.
-  - S11.2 Adding a location and a connection, saving and reopening keeps both, and the saved file passes
-    `buildValidatedContentRegistry` under Node.
-  - S11.3 The world fixture opened, saved with no edit, and reopened has the same `digestPortableCampaign`
-    (invariant 1).
-  - S11.4 A playtest of the edited world fixture moves along the new connection.
-Out of scope: simulation campaigns, map backgrounds or images.
+  - S11.1 `maps(worldFixture)` returns one projection: 5×3, every cell `sand`, orthogonal, spawn (0,1), exit
+    (4,1), and an open kiosk at (1,1). `maps(layoutFixture)` returns one projection per scenario, then the unused
+    map. The two scenarios' projections have the same terrain, zones and edges, and their own placements.
+  - S11.2 In the window, choosing the layout fixture's second scenario shows its placements. `startScenarioId`,
+    the revision and the dirty mark are unchanged (invariant 19).
+  - S11.3 Placing an open stall at (3,1), rotation 0, in the world fixture's `opening` scenario, saving and
+    reopening keeps it. The saved file passes the schema check and `buildValidatedContentRegistry` under Node with
+    no errors. Undo removes it and redo restores it.
+  - S11.4 On the layout fixture, each edit in the contract's map and placement list is applied once and undone.
+    After each, only the entries it names changed (invariant 17); after its undo, the document equals the one
+    before. Painting the default terrain removes the override. Adding a zone allocates its two keys, and removing
+    it frees them. Switching the explicit map to orthogonal and undoing restores its edges in order.
+  - S11.5 Both fixtures, opened, saved with no edit and reopened, keep their `digestPortableCampaign`
+    (invariant 1). Editing one zone of the layout fixture leaves its explicit edges deep-equal.
+  - S11.6 Changing the layout fixture's shared map names the other scenario before the edit is made.
+  - S11.7 In the window, a playtest of the world fixture shows one building at tick 0. After S11.3's edit it shows
+    two at tick 0, and "Advance 1 tick" shows tick 1 with two.
+Out of scope: adding or changing terrain, building or scenery definitions (S14); creating, deleting or resizing
+maps or scenarios, changing a scenario's map or `startScenarioId` (S14); forms for the world's other playtest
+actions; map backgrounds or images. Everything out of scope round-trips unchanged (S11.5).
 
 ## S12 — Edit a simulation's tables and event chains
 Status: todo
@@ -277,3 +296,19 @@ Acceptance:
   - S13.4 A feed that cannot be reached leaves Studio working, and the failure is logged. Nothing is shown to the
     author.
 Out of scope: delta updates, update channels, signing.
+
+## S14 — Edit a world's definitions
+Status: todo
+Delivers: An author edits a world campaign's terrains, buildings, scenery and the rest in forms, creates and resizes
+          maps and scenarios, and sets a scenario's starting cash, limits and goals.
+Touches: `document` (`tables` for world definitions), `ui` (the schema-generated forms, the map editor's pickers)
+Depends on: S11, S12
+Acceptance:
+  - S14.1 `tables(layoutFixture)` returns one projection per world definition table the schema defines, and each
+    table's form is generated from the vendored schema as S12.2 requires.
+  - S14.2 A terrain, building or scenery definition added in a form is offered at once by S11's map tools.
+  - S14.3 Creating a map, resizing it, creating a scenario on it and making it the start scenario, then saving and
+    reopening, passes `buildValidatedContentRegistry` under Node.
+  - S14.4 A placement rule edited in a nested form round-trips, and an invalid one comes back as a finding linked
+    to its field.
+Out of scope: balancing, map backgrounds or images.
