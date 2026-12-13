@@ -27,10 +27,10 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   const chooseFile = options.chooseFile ?? chooseWithDialog;
 
   const files = new WindowFiles(saveCampaignFile);
-  const gate = new PlaytestGate(engineHost);
+  const gate = new PlaytestGate(engineHost, (windowId) => files.pathOf(windowId));
 
   const open = async (windowId: number, path: string): Promise<Result<OpenedCampaign, StudioError>> => {
-    const opened = await openCampaign(path, (document) => gate.check(windowId, 0, document));
+    const opened = await openCampaign(path, (document) => gate.check(windowId, 0, document, path));
     if (opened.ok) {
       files.opened(windowId, opened.value.path, opened.value.digest);
       // A playtest belongs to the campaign it started from; another campaign ends it.

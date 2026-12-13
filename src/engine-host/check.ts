@@ -9,7 +9,7 @@ import {
 } from "@the-running-dev/game-engine";
 import { checkCampaignReachability, type CampaignCheckReport } from "@the-running-dev/game-engine/authoring";
 import { locate } from "../document/locate.js";
-import type { CheckResult, Finding, Revision } from "../shared/contract.js";
+import type { CampaignRef, CheckResult, Finding, IncludeResolution, Location, Revision } from "../shared/contract.js";
 import type { CampaignSchema } from "./schema.js";
 
 /** The three kinds the engine ships, keyed as its own CLI keys them. */
@@ -27,39 +27,75 @@ interface EngineIssue {
 }
 
 /**
- * The stages in order, each gated on the one before (invariant 10): `schema`, then `engine`, then
- * `reachability` for story graphs. Includes arrive in a later slice, so the `include` stage is not
- * run. Never throws: an exception becomes an `internal` finding carrying its message.
+ * The stages in order, each gated on the one before (invariant 10): `schema`, then `include` for the
+ * included campaigns `shell` found, then `engine` over the campaign and every included one, then
+ * `reachability` for story graphs, on the campaign as the registry composed it. Never throws: an
+ * exception becomes an `internal` finding carrying its message.
  */
-export function checkDocument(schema: CampaignSchema, revision: Revision, document: unknown): CheckResult {
+export function checkDocument(schema: CampaignSchema, revision: Revision, document: unknown, included: readonly IncludeResolution[] = []): CheckResult {
   const schemaFindings = schema.validate(document);
   if (schemaFindings.length > 0) return { revision, findings: schemaFindings, reachability: null };
   const portable = document as PortableCampaign;
 
+  const includeFindings = included.flatMap((resolution) => includeFinding(schema, portable, resolution));
+  if (includeFindings.length > 0) return { revision, findings: includeFindings, reachability: null };
+  const modules = included.flatMap((resolution) => (resolution.found ? [resolution.document as PortableCampaign] : []));
+
   let built;
+  let builtModules;
   try {
     built = fromPortable(portable).built;
+    builtModules = modules.map((module) => fromPortable(module).built);
   } catch (error) {
     return { revision, findings: [internalFinding(error)], reachability: null };
   }
 
   const findings: Finding[] = [];
+  let composed = built;
   try {
-    const registry = buildValidatedContentRegistry([built], ENGINE_KINDS);
+    const registry = buildValidatedContentRegistry([built, ...builtModules], ENGINE_KINDS);
     findings.push(...registry.errors.map((issue) => engineFinding(issue, "error", portable)));
     findings.push(...registry.warnings.map((issue) => engineFinding(issue, "warning", portable)));
-    if (registry.errors.length > 0 || !registry.ok) return { revision, findings, reachability: null };
+    if (registry.errors.length > 0 || !registry.ok || !registry.value) return { revision, findings, reachability: null };
+    // A campaign that includes others is only whole once composed; the registry holds it so (reachability's own note).
+    const campaign = registry.value.campaigns.get(built.campaign.id);
+    if (built.campaign.includes !== undefined && campaign !== undefined) composed = { campaign, strings: registry.value.strings };
   } catch (error) {
     return { revision, findings: [...findings, internalFinding(error)], reachability: null };
   }
 
   if (portable.campaign.kindId !== "story-graph") return { revision, findings, reachability: null };
   try {
-    const report = checkCampaignReachability(built);
+    const report = checkCampaignReachability(composed);
     return { revision, findings: [...findings, ...reachabilityFindings(report, portable)], reachability: report };
   } catch (error) {
     return { revision, findings: [...findings, internalFinding(error)], reachability: null };
   }
+}
+
+/**
+ * The `include` stage for one included campaign: an error when `files` did not find exactly one file
+ * for it, or when the file it found fails the schema. Located at the first include naming it.
+ */
+function includeFinding(schema: CampaignSchema, document: PortableCampaign, resolution: IncludeResolution): Finding[] {
+  const named = `Included campaign "${resolution.ref.id}" ${resolution.ref.version}`;
+  let message: string;
+  if (!resolution.found) {
+    if (resolution.reason === "missing") message = `${named} is missing: no file in the campaign's folder has its id and version.`;
+    else if (resolution.reason === "ambiguous") message = `${named} is ambiguous: more than one file in the campaign's folder has its id and version.`;
+    else message = `${named} could not be looked for: ${resolution.reason.kind} ${resolution.reason.path}.`;
+  } else {
+    const failures = schema.validate(resolution.document);
+    if (failures.length === 0) return [];
+    message = `${named} in ${resolution.path} fails the schema: ${failures.map((failure) => failure.message).join("; ")}`;
+  }
+  return [{ stage: "include", severity: "error", code: null, message, location: includeLocation(document, resolution.ref) }];
+}
+
+function includeLocation(document: PortableCampaign, ref: CampaignRef): Location | null {
+  const includes = document.campaign.kindId === "story-graph" ? (document.campaign.includes ?? []) : [];
+  const index = includes.findIndex((include) => include.ref.id === ref.id && include.ref.version === ref.version);
+  return index < 0 ? null : { pointer: `/campaign/includes/${index}` };
 }
 
 /** The engine CLI's own description of a validation issue: its code, then where, then its details. */

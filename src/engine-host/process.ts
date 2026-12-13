@@ -31,9 +31,9 @@ function failed(request: HostRequest, error: unknown): HostReply {
 async function answer(request: HostRequest): Promise<HostReply> {
   switch (request.type) {
     case "check":
-      return { id: request.id, type: "check", result: checkDocument(schema, request.revision, request.document) };
+      return { id: request.id, type: "check", result: checkDocument(schema, request.revision, request.document, request.included) };
     case "start-playtest":
-      return { id: request.id, type: "playtest", result: await playtests.start(request.windowId, request.revision, request.document, request.seed) };
+      return { id: request.id, type: "playtest", result: await playtests.start(request.windowId, request.revision, request.document, request.included, request.seed) };
     case "playtest-act":
       return { id: request.id, type: "playtest", result: await playtests.act(request.windowId, request.actionId, request.params) };
     case "playtest-report":

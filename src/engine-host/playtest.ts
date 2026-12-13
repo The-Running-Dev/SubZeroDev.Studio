@@ -22,13 +22,22 @@ export class Playtests {
     this.#newSeed = newSeed;
   }
 
-  /** Builds the campaign, creates a playtest over it and starts a session. Replaces the window's running playtest. */
-  async start(windowId: number, revision: Revision, document: PortableCampaign, seed?: string): Promise<Result<PlaytestView, PlaytestError>> {
+  /**
+   * Builds the campaign and the campaigns it includes, creates a playtest over them all and starts a
+   * session of the campaign. Replaces the window's running playtest.
+   */
+  async start(
+    windowId: number,
+    revision: Revision,
+    document: PortableCampaign,
+    included: readonly PortableCampaign[] = [],
+    seed?: string,
+  ): Promise<Result<PlaytestView, PlaytestError>> {
     this.#running.delete(windowId);
     const chosen = seed ?? this.#newSeed();
     let created;
     try {
-      created = createPlaytest([fromPortable(document).built]);
+      created = createPlaytest([fromPortable(document).built, ...included.map((campaign) => fromPortable(campaign).built)]);
     } catch (error) {
       return { ok: false, error: { kind: "not-valid", findings: [internalFinding(error)] } };
     }

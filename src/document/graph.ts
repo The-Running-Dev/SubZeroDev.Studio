@@ -44,3 +44,15 @@ export function graphs(document: PortableCampaign): readonly GraphProjection[] {
   }
   return [{ kind: "story", graphId: STORY_GRAPH_ID, nodes, edges }];
 }
+
+/**
+ * The other campaigns a story graph includes, as the aliases a choice's `goto` names to enter them,
+ * each with a label naming the campaign. Not nodes of this graph, so the canvas draws no edge to them.
+ */
+export function includeTargets(document: PortableCampaign): readonly { readonly alias: string; readonly label: string }[] {
+  if (document.campaign.kindId !== "story-graph") return [];
+  return (document.campaign.includes ?? []).map((include) => ({
+    alias: include.alias,
+    label: `${include.alias} (includes "${include.ref.id}" ${include.ref.version})`,
+  }));
+}

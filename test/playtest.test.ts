@@ -51,7 +51,7 @@ function value(result: Result<PlaytestView, PlaytestError>): PlaytestView {
 describe("playtests", () => {
   it("S4.1: the start scene's text is exactly the TextClient's for the same campaign and seed", async () => {
     const node = await nodeSession(hollowMoon(), SEED);
-    const view = value(await new Playtests().start(WINDOW, 0, hollowMoon(), SEED));
+    const view = value(await new Playtests().start(WINDOW, 0, hollowMoon(), [], SEED));
     expect(view.text).toBe(node.text);
     expect(view.text.length).toBeGreaterThan(0);
     expect(view.seed).toBe(SEED);
@@ -80,7 +80,7 @@ describe("playtests", () => {
     expect(ended.value.status).toBe("ended");
 
     const playtests = new Playtests();
-    let view = value(await playtests.start(WINDOW, 0, hollowMoon(), SEED));
+    let view = value(await playtests.start(WINDOW, 0, hollowMoon(), [], SEED));
     expect(view.text).toBe(node.text);
     for (const { step, text, sent } of recorded) {
       if ("act" in step) {
@@ -99,10 +99,10 @@ describe("playtests", () => {
 
   it("S4.4: restarting plays the revision it is given, and the running playtest is replaced", async () => {
     const playtests = new Playtests();
-    value(await playtests.start(WINDOW, 0, hollowMoon(), SEED));
+    value(await playtests.start(WINDOW, 0, hollowMoon(), [], SEED));
     const edited = hollowMoon();
     const strings = { ...edited.strings, "hollow-moon.town.text": "Briarhaven, edited." };
-    const restarted = value(await playtests.start(WINDOW, 3, { ...edited, strings }, SEED));
+    const restarted = value(await playtests.start(WINDOW, 3, { ...edited, strings }, [], SEED));
     expect(restarted.revision).toBe(3);
     const report = restarted.pending;
     if (report === null) throw new Error("Hollow Moon starts waiting on its import");
@@ -113,7 +113,7 @@ describe("playtests", () => {
 
   it("S4.5: an action the scene does not offer is refused and the playtest continues; with none running, no-playtest", async () => {
     const playtests = new Playtests();
-    const started = value(await playtests.start(WINDOW, 0, hollowMoon(), SEED));
+    const started = value(await playtests.start(WINDOW, 0, hollowMoon(), [], SEED));
     const refused = await playtests.act(WINDOW, "no-such-action");
     expect(refused.ok).toBe(false);
     if (refused.ok) return;
@@ -133,7 +133,7 @@ describe("playtests", () => {
 
   it("S4.6: pending names the result and its values; a refused report keeps the playtest; with none running, no-playtest", async () => {
     const playtests = new Playtests();
-    const started = value(await playtests.start(WINDOW, 0, hollowMoon(), SEED));
+    const started = value(await playtests.start(WINDOW, 0, hollowMoon(), [], SEED));
     const pending = started.pending;
     if (pending === null) throw new Error("Hollow Moon starts waiting on its import");
     expect(pending.resultId).toBe("import");
@@ -159,15 +159,15 @@ describe("playtests", () => {
 
   it("a window's playtest is its own: another window has none", async () => {
     const playtests = new Playtests();
-    value(await playtests.start(WINDOW, 0, hollowMoon(), SEED));
+    value(await playtests.start(WINDOW, 0, hollowMoon(), [], SEED));
     expect(await playtests.act(WINDOW + 1, "travel-road")).toEqual({ ok: false, error: { kind: "no-playtest" } });
   });
 
   it("stopping or restarting one window's playtest leaves another window's running", async () => {
     const playtests = new Playtests();
-    value(await playtests.start(WINDOW, 0, hollowMoon(), SEED));
-    value(await playtests.start(WINDOW + 1, 0, hollowMoon(), SEED));
-    value(await playtests.start(WINDOW, 1, hollowMoon(), SEED));
+    value(await playtests.start(WINDOW, 0, hollowMoon(), [], SEED));
+    value(await playtests.start(WINDOW + 1, 0, hollowMoon(), [], SEED));
+    value(await playtests.start(WINDOW, 1, hollowMoon(), [], SEED));
     playtests.stop(WINDOW);
     expect(await playtests.act(WINDOW, "travel-road")).toEqual({ ok: false, error: { kind: "no-playtest" } });
     // Still running: an action the scene does not offer is refused, not met with no-playtest.
@@ -183,7 +183,7 @@ describe("playtests", () => {
   it("a campaign the engine will not build is not-valid, with its errors as findings", async () => {
     const broken = hollowMoon();
     const content = (broken.campaign as unknown as { content: { startNodeId: string } }).content;
-    const result = await new Playtests().start(WINDOW, 0, { ...broken, campaign: { ...broken.campaign, content: { ...content, startNodeId: "nowhere" } } } as PortableCampaign, SEED);
+    const result = await new Playtests().start(WINDOW, 0, { ...broken, campaign: { ...broken.campaign, content: { ...content, startNodeId: "nowhere" } } } as PortableCampaign, [], SEED);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.kind).toBe("not-valid");
