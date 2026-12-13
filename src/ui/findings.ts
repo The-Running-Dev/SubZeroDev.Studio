@@ -1,4 +1,5 @@
 // Pure presentation helpers for the findings window: no DOM, so they are unit-tested under Node.
+import { STORY_GRAPH_ID } from "../document/graph.js";
 import type { FileError, Finding, StudioError } from "../shared/contract.js";
 import { describePlaytestError } from "./playtest.js";
 
@@ -13,6 +14,12 @@ export function predatesFormat2(findings: readonly Finding[]): boolean {
     const found = /\(found (-?\d+(?:\.\d+)?)\)$/.exec(finding.message);
     return found !== null && Number(found[1]) < 2;
   });
+}
+
+/** The story node a finding's location is in, which clicking the finding selects; null for any other location. */
+export function storyNodeOf(finding: Finding): string | null {
+  const location = finding.location;
+  return location?.graphId === STORY_GRAPH_ID && location.nodeId !== undefined ? location.nodeId : null;
 }
 
 export function describeFileError(error: FileError): string {

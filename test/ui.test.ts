@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PortableCampaign } from "@the-running-dev/game-engine";
 import { applyEdit, openCampaign, setText } from "../src/document/index.ts";
 import type { Finding, PendingResult, PlaytestView } from "../src/shared/contract.ts";
-import { countBySeverity, describeFileError, describeStudioError, predatesFormat2 } from "../src/ui/findings.ts";
+import { countBySeverity, describeFileError, describeStudioError, predatesFormat2, storyNodeOf } from "../src/ui/findings.ts";
 import { buildReport, canStartPlaytest, describePlaytestError, isStale, resolveKey } from "../src/ui/playtest.ts";
 import { readHollowMoon } from "./support.ts";
 
@@ -23,6 +23,17 @@ describe("predatesFormat2", () => {
     expect(predatesFormat2([versionFinding("1", "/campaign/formatVersion")])).toBe(false);
     expect(predatesFormat2([{ ...versionFinding("1"), stage: "engine" }])).toBe(false);
     expect(predatesFormat2([])).toBe(false);
+  });
+});
+
+describe("storyNodeOf", () => {
+  const finding = (location: Finding["location"]): Finding => ({ stage: "engine", severity: "error", code: "x", message: "m", location });
+  it("names the story node a finding's location is in, and nothing for any other location", () => {
+    expect(storyNodeOf(finding({ pointer: "/campaign/content/nodes/start", graphId: "story", nodeId: "start" }))).toBe("start");
+    expect(storyNodeOf(finding({ pointer: "/campaign/content/nodes/start", nodeId: "start" }))).toBeNull();
+    expect(storyNodeOf(finding({ pointer: "/campaign/content/x", graphId: "other", nodeId: "start" }))).toBeNull();
+    expect(storyNodeOf(finding({ pointer: "/campaign/id" }))).toBeNull();
+    expect(storyNodeOf(finding(null))).toBeNull();
   });
 });
 

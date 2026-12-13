@@ -144,7 +144,7 @@ Acceptance:
 Out of scope: world graphs and event chains, linking findings to nodes, multi-select and alignment tools.
 
 ## S6 — Jump from a finding to the thing it is about
-Status: todo
+Status: done
 Delivers: An author clicks an error or warning and lands on the scene, row or field it is about, instead of
           searching for it.
 Touches: `document` (`locate`), `engine-host` (setting `Finding.location`), `ui` (finding links)

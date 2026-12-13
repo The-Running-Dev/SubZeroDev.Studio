@@ -34,8 +34,8 @@ export class Playtests {
     }
     if (!created.ok || !created.value) {
       const findings = [
-        ...created.errors.map((issue) => engineFinding(issue, "error")),
-        ...created.warnings.map((issue) => engineFinding(issue, "warning")),
+        ...created.errors.map((issue) => engineFinding(issue, "error", document)),
+        ...created.warnings.map((issue) => engineFinding(issue, "warning", document)),
       ];
       return { ok: false, error: { kind: "not-valid", findings } };
     }
