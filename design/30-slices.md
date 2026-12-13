@@ -17,7 +17,8 @@ Fixtures used throughout:
   scenery definition, an explicit map with zones and edges that two scenarios share, and a
   second, orthogonal map that no scenario uses.
 - **The simulation fixture** is a small simulation source in Studio's tests, built with
-  `buildSimulationCampaign` and passed through `toPortable`.
+  `buildSimulationCampaign` and passed through `toPortable`. By S16 it has at least one job, one item and one
+  event chain of three events, one of whose outcomes schedules a later step.
 - **The include fixtures** are a story-graph campaign that includes one module, written beside the
   module in a test folder.
 
@@ -264,23 +265,28 @@ Out of scope: adding or changing terrain, building or scenery definitions (S14);
 maps or scenarios, changing a scenario's map or `startScenarioId` (S14); forms for the world's other playtest
 actions; map backgrounds or images. Everything out of scope round-trips unchanged (S11.5).
 
-## S12 — Edit a simulation's tables and event chains
+## S12 — Edit a simulation's tables
 Status: todo
-Delivers: An author opens a simulation campaign and edits its jobs, courses, housing, items, NPCs and the rest in
-          tables, follows its event chains on the canvas, saves, and plays it.
-Touches: `document` (`tables`, `graphs` for event chains), `ui` (schema-generated table forms)
+Delivers: An author opens a simulation campaign, sees its definition tables and the rows in each, edits a row's
+          plain fields (text, numbers, switches and choices) in a form generated from the schema, saves, and plays it.
+Touches: `document` (`tables`), `ui` (the table and row lists, the schema-generated form for plain fields)
 Depends on: S6
 Acceptance:
   - S12.1 `tables(simulationFixture)` returns one projection per definition table the schema defines for
-    simulation, and the fixture's row ids in order.
-  - S12.2 Every column the vendored schema gives a table appears in its form. A test adds a property to a copy of
-    the schema, and the form shows the new column without any change to `ui` code.
-  - S12.3 An enum column offers exactly the schema's values. A reference column offers exactly the ids of the
-    referenced table's rows.
-  - S12.4 `graphs(simulationFixture)` returns one `event-chain` projection per chain, with its steps as nodes.
-  - S12.5 Editing a cell, saving and reopening keeps it, and the saved file passes `buildValidatedContentRegistry`
-    under Node. A playtest of the saved fixture starts.
-Out of scope: balancing, charts of a simulation's numbers, the AI assistant.
+    simulation, in schema order, with the fixture's row ids in order. A definition table is an array property of
+    `SimulationCampaign` whose items require an `id`.
+  - S12.2 Every plain property the vendored schema gives a table's rows appears in its form. Plain means a string,
+    number, boolean, enum or localized key. A test adds a plain property to a copy of the schema, and the form shows
+    it without any change to `ui` code.
+  - S12.3 An enum field offers exactly the schema's values. A localized key field edits its key's text, as the
+    story editor does.
+  - S12.4 Nested fields (objects, arrays and unions) show read-only. The fixture, opened, saved with no edit and
+    reopened, keeps its `digestPortableCampaign`.
+  - S12.5 Editing a field is one undo step, and after it only that field changed. Saving and reopening keeps the
+    edit, and the saved file passes `buildValidatedContentRegistry` under Node. A playtest of the saved fixture
+    starts.
+Out of scope: nested fields, adding and removing rows, and the campaign's top-level settings (S15); reference
+pickers and event chains (S16); balancing, charts of a simulation's numbers, the AI assistant.
 
 ## S13 — Get the next version of Studio
 Status: todo
@@ -302,13 +308,55 @@ Status: todo
 Delivers: An author edits a world campaign's terrains, buildings, scenery and the rest in forms, creates and resizes
           maps and scenarios, and sets a scenario's starting cash, limits and goals.
 Touches: `document` (`tables` for world definitions), `ui` (the schema-generated forms, the map editor's pickers)
-Depends on: S11, S12
+Depends on: S11, S15
 Acceptance:
   - S14.1 `tables(layoutFixture)` returns one projection per world definition table the schema defines, and each
-    table's form is generated from the vendored schema as S12.2 requires.
+    table's form is generated from the vendored schema as S12.2 and S15.1 require.
   - S14.2 A terrain, building or scenery definition added in a form is offered at once by S11's map tools.
   - S14.3 Creating a map, resizing it, creating a scenario on it and making it the start scenario, then saving and
     reopening, passes `buildValidatedContentRegistry` under Node.
   - S14.4 A placement rule edited in a nested form round-trips, and an invalid one comes back as a finding linked
     to its field.
 Out of scope: balancing, map backgrounds or images.
+
+## S15 — Edit a simulation's nested fields, rows and settings
+Status: todo
+Delivers: An author edits a row's nested fields (requirements, schedules, conditions, choices and outcomes) in forms
+          generated from the schema, adds and removes rows, and edits the campaign's top-level settings.
+Touches: `ui` (nested forms for objects, arrays, unions and recursion; the settings form), `document` (row and item
+         add and remove edits)
+Depends on: S12
+Acceptance:
+  - S15.1 Every property the vendored schema gives a row, at any depth, has a field. A test adds a nested property
+    and a new union variant to a copy of the schema, and the form shows both without any change to `ui` code.
+  - S15.2 A union field such as a `Condition` offers its variants. Switching variant replaces the value with that
+    variant's minimum value, and the recursive variants (all, any and not) nest.
+  - S15.3 Adding a row or an array item creates the minimum value the schema requires: required properties only,
+    empty arrays, the first enum value, zero and empty text. A new row's id is unique in its table. Adding and
+    removing are one undo step each, and after each only the entries it names changed.
+  - S15.4 The campaign's top-level settings, scalars and records such as `needDriftPerWeek`, have one form,
+    generated the same way.
+  - S15.5 An invalid nested value comes back as an engine finding linked to its field (S6). A valid edit, saved,
+    passes `buildValidatedContentRegistry` under Node.
+Out of scope: reference pickers and event chains (S16); balancing.
+
+## S16 — Pick references and follow a simulation's event chains
+Status: todo
+Delivers: A field that names another row offers that table's ids, and an author follows each event chain on the
+          canvas from step to step.
+Touches: `ui` (the reference map and pickers, the event-chain canvas), `document` (`graphs` for event chains)
+Depends on: S15
+Acceptance:
+  - S16.1 Studio's reference map, internal to `ui`, has one entry for each reference in the engine's Tier 1
+    `dangling_reference` checks. For each entry a test sets an id no row has and confirms the engine reports
+    `dangling_reference` for it. An entry the engine does not check fails that test.
+  - S16.2 A reference field offers exactly the ids of the referenced table's rows. `OpportunityDefinition.targetId`
+    offers the table its `kind` names.
+  - S16.3 `graphs(simulationFixture)` returns one `event-chain` projection per `EventChainDefinition`, in document
+    order, with the chain's id as `graphId`. Its nodes are the events whose `chainId` names the chain, ordered by
+    `chainStep`; events without one follow in document order. One edge joins each step to the next, labelled with
+    the next step's number. One edge more joins a step to each event in the same chain that its outcomes'
+    `scheduledEvents` name, labelled "in N weeks", with `at` on that entry.
+  - S16.4 In the window, choosing a chain shows it on the canvas, and a node opens its event's row form. Changing a
+    step's `chainStep` and undoing it restores the graph.
+Out of scope: editing a chain by drawing on the canvas; balancing.

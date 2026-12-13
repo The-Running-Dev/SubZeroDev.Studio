@@ -4,6 +4,16 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-13 — S12 is split into flat forms (S12), nested forms (S15), and references and event chains (S16)
+
+Context: S12 was checked against the vendored schema and engine 0.19.0 before any code. A simulation has 20 definition tables and about 20 top-level settings, and most rows nest deeply; `Condition` is a recursive union of six variants. The schema gives every id field as a plain string, so S12.3's reference columns had no source: the engine knows its references only from the hand-written Tier 1 `dangling_reference` checks in `kinds/simulation/validate.js`. An `EventChainDefinition` holds only `id`, `scope` and `labelKey`. Its steps are the events whose `chainId` names it, ordered by an optional `chainStep`, and nothing declares an edge. The simulation fixture has no events or chains. S11, which was smaller, compacted three times.
+
+Chosen: three slices. S12 shows the tables and edits plain fields, with nested fields read-only and kept unchanged. S15 adds nested forms, union variants, adding and removing rows, and the settings form. S16 adds reference pickers and the event-chain graph. S14 now depends on S15, the slice that proves the nested generator. References come from a reference map internal to `ui`, copied from the engine's Tier 1 list and pinned by one test per entry that the engine reports `dangling_reference` there; a new engine reference needs one map line. An event-chain graph joins each step to the next in `chainStep` order and adds an edge for each `scheduledEvents` entry naming another event in the chain.
+
+Rejected: two slices, one with the whole generator, because that slice would still be too large for one session. Keeping S12 whole, because it would compact mid-slice as S11 did. Waiting for the engine's schema to mark references, because S16 would block on an engine release. Free-text references with the engine's finding as the only check, because the editor would offer nothing. Step-order edges only, because a chain driven by `scheduledEvents` would look like a plain list.
+
+---
+
 ### 2026-12-13 — S11 is redesigned as a map editor for the engine's tile-based world kind, and world definition forms become S14
 
 Context: S11 was written for a world kind of places joined by connections, with a playtest that moves along them. Engine 0.19.0's `world-graph` kind has none of that: it is a tile-grid management simulation with maps (terrain, zones, spawns, exits, orthogonal or explicit directed edges) and scenarios (which map, and the buildings and scenery that start on it). Its actions are building, staffing, pricing and `advance_ticks`; nobody moves the player. The brief, design, contract (`GraphKind` held `"world"`) and slices all carried the wrong model. The MVP world fixture has one terrain, no scenery definitions and one scenario, so it cannot exercise most layout controls.
