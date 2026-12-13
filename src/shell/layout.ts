@@ -21,18 +21,18 @@ export async function openLayout(campaignPath: string, document: PortableCampaig
     return { layout: null, warning: warning(`The layout in ${layoutPath(campaignPath)} is for campaign ${stored.campaignId}, not ${document.campaign.id}; the graph is laid out automatically.`) };
 
   const existing = new Map(graphs(document).map((graph) => [graph.graphId, new Set(graph.nodes.map((node) => node.id))]));
-  const kept: Record<string, Record<string, { x: number; y: number }>> = {};
+  const kept: [string, Record<string, { x: number; y: number }>][] = [];
   const ignored: string[] = [];
   for (const [graphId, positions] of Object.entries(stored.graphs)) {
     const nodes = existing.get(graphId);
-    const keep: Record<string, { x: number; y: number }> = {};
+    const keep: [string, { x: number; y: number }][] = [];
     for (const [nodeId, at] of Object.entries(positions)) {
-      if (nodes?.has(nodeId)) keep[nodeId] = at;
+      if (nodes?.has(nodeId)) keep.push([nodeId, at]);
       else ignored.push(nodes === undefined ? `${graphId}/${nodeId}` : nodeId);
     }
-    if (nodes !== undefined) kept[graphId] = keep;
+    if (nodes !== undefined) kept.push([graphId, Object.fromEntries(keep)]);
   }
-  const layout: Layout = { studioLayout: 1, campaignId: stored.campaignId, graphs: kept };
+  const layout: Layout = { studioLayout: 1, campaignId: stored.campaignId, graphs: Object.fromEntries(kept) };
   if (ignored.length === 0) return { layout, warning: null };
   const named = ignored.slice(0, 5).join(", ") + (ignored.length > 5 ? ` and ${ignored.length - 5} more` : "");
   return {

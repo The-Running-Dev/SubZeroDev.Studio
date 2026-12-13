@@ -110,4 +110,11 @@ describe("S5.5: a sidecar Studio cannot use", () => {
     for (const value of [null, [], { studioLayout: 1, campaignId: 3, graphs: {} }, { studioLayout: 1, campaignId: "c" }, { studioLayout: "1", campaignId: "c", graphs: {} }])
       expect(asLayout(value)).toBeNull();
   });
+
+  it("keeps a node named __proto__ as a position, not as the object's prototype", () => {
+    const read = asLayout(JSON.parse('{"studioLayout":1,"campaignId":"c","graphs":{"story":{"__proto__":{"x":1,"y":2}}}}'));
+    const story = read?.graphs["story"] ?? {};
+    expect(Object.getPrototypeOf(story)).toBe(Object.prototype);
+    expect(Object.entries(story)).toEqual([["__proto__", { x: 1, y: 2 }]]);
+  });
 });

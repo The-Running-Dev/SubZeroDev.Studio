@@ -89,18 +89,21 @@ const checks = createCheckScheduler((revision) => void check(revision), {
 openButton.addEventListener("click", () => void openFromDialog());
 startButton.addEventListener("click", () => void startPlaytest());
 stopButton.addEventListener("click", () => void stopPlaytest());
-addSceneButton.addEventListener("click", () => {
-  if (campaign === null) return;
-  const nodeId = newSceneId(campaign.document);
-  if (structural((open) => addScene(open.document, nodeId))) select(nodeId, true);
-});
+addSceneButton.addEventListener("click", () =>
+  // The id is chosen when the edit applies, not at the click: an add deferred by a save would
+  // otherwise reuse an id that an earlier deferred add has taken since, and replace that scene.
+  structural((open) => {
+    const nodeId = newSceneId(open.document);
+    return { edit: addScene(open.document, nodeId), then: () => select(nodeId, true) };
+  }),
+);
 removeSceneButton.addEventListener("click", () => {
   const nodeId = selected;
-  if (nodeId !== null && structural((open) => removeScene(open, nodeId))) select(null, false);
+  if (nodeId !== null) structural((open) => ({ edit: removeScene(open, nodeId), then: () => select(null, false) }));
 });
 addChoiceButton.addEventListener("click", () => {
   const nodeId = selected;
-  if (nodeId !== null) structural((open) => addChoice(open.document, nodeId, nodeId));
+  if (nodeId !== null) structural((open) => ({ edit: addChoice(open.document, nodeId, nodeId) }));
 });
 resultForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -184,26 +187,30 @@ function edited(at: string, text: string): void {
   if (campaign === null || textAt(campaign.document, at) === text) return;
   const applied = applyEdit(campaign, setText(campaign.document, at, text));
   if (!applied.ok) {
-    show("rejected", `Studio could not change ${applied.error.path}: ${applied.error.kind}`, currentFindings ?? []);
+    show("rejected", `Studio could not change ${applied.error.path}: ${applied.error.kind}`, displayed(currentFindings ?? []));
     return;
   }
   changed(applied.value);
 }
 
-/** One edit that changes the graph's shape. Waits for a save like any edit; false when it was refused or deferred. */
-function structural(make: (open: OpenCampaign) => Edit): boolean {
+/**
+ * One edit that changes the graph's shape, made from the campaign as it is when the edit applies, and
+ * waiting for a save like any edit. `then` runs once it has applied.
+ */
+function structural(make: (open: OpenCampaign) => { readonly edit: Edit; readonly then?: () => void }): void {
   if (saving) {
-    afterSave.push(() => void structural(make));
-    return false;
+    afterSave.push(() => structural(make));
+    return;
   }
-  if (campaign === null) return false;
-  const applied = applyEdit(campaign, make(campaign));
+  if (campaign === null) return;
+  const { edit, then } = make(campaign);
+  const applied = applyEdit(campaign, edit);
   if (!applied.ok) {
-    show("rejected", `Studio could not change ${applied.error.path}: ${applied.error.kind}`, currentFindings ?? []);
-    return false;
+    show("rejected", `Studio could not change ${applied.error.path}: ${applied.error.kind}`, displayed(currentFindings ?? []));
+    return;
   }
   changed(applied.value);
-  return true;
+  then?.();
 }
 
 /** The campaign moved to another revision: show it, and check it once the edits stop. */
@@ -249,7 +256,7 @@ async function save(): Promise<void> {
   try {
     const saved = await window.studio.save(document, revision, false);
     if (!saved.ok) {
-      show("rejected", describeStudioError(saved.error), currentFindings ?? []);
+      show("rejected", describeStudioError(saved.error), displayed(currentFindings ?? []));
       return;
     }
     // Nothing changes the campaign while saving, so the revision written is still current.
@@ -362,12 +369,12 @@ function choiceControls(nodeId: string, index: number, gotoAt: string, targets: 
   // A goto naming a scene that no longer exists stays visible, so it can be seen and pointed elsewhere.
   if (!nodeIds.includes(current)) goto.append(new Option(`${current} (missing)`, current));
   goto.value = current;
-  goto.addEventListener("change", () => void structural((open) => setGoto(open.document, gotoAt, goto.value)));
+  goto.addEventListener("change", () => structural((open) => ({ edit: setGoto(open.document, gotoAt, goto.value) })));
   const remove = document.createElement("button");
   remove.type = "button";
   remove.textContent = "Remove choice";
   remove.dataset.removeChoice = String(index);
-  remove.addEventListener("click", () => void structural((open) => removeChoice(open, nodeId, index)));
+  remove.addEventListener("click", () => structural((open) => ({ edit: removeChoice(open, nodeId, index) })));
   wrapper.append(caption, goto, remove);
   return wrapper;
 }

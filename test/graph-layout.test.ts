@@ -57,6 +57,12 @@ describe("the layout a save writes", () => {
     expect(layoutToSave("hollow-moon", graph, placed)).toEqual({ studioLayout: 1, campaignId: "hollow-moon", graphs: { story: { a: { x: 1, y: 2 } } } });
   });
 
+  it("writes a node named __proto__ as a position", () => {
+    const saved = layoutToSave("c", projection(["__proto__"], []), new Map([["__proto__", { x: 1, y: 2 }]]));
+    expect(JSON.parse(JSON.stringify(saved)).graphs.story).toEqual(JSON.parse('{"__proto__":{"x":1,"y":2}}'));
+    expect(Object.keys(saved.graphs["story"] ?? {})).toEqual(["__proto__"]);
+  });
+
   it("round-trips through placedFrom", () => {
     const layout = layoutToSave("hollow-moon", projection(["a"], []), new Map([["a", { x: 5, y: 6 }]]));
     expect(Object.fromEntries(placedFrom(layout))).toEqual({ a: { x: 5, y: 6 } });

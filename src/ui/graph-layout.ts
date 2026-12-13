@@ -61,7 +61,6 @@ export function placedFrom(layout: Layout | null): Map<string, Point> {
 /** The layout a save writes: the campaign id and the position of every node the author placed that still exists. */
 export function layoutToSave(campaignId: string, projection: GraphProjection | null, placed: ReadonlyMap<string, Point>): Layout {
   const ids = new Set(projection?.nodes.map((node) => node.id) ?? []);
-  const story: Record<string, Point> = {};
-  for (const [id, at] of placed) if (ids.has(id)) story[id] = { x: at.x, y: at.y };
+  const story = Object.fromEntries([...placed].filter(([id]) => ids.has(id)).map(([id, at]) => [id, { x: at.x, y: at.y }]));
   return { studioLayout: 1, campaignId, graphs: projection === null ? {} : { [STORY_GRAPH_ID]: story } };
 }

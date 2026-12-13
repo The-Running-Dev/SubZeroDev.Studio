@@ -64,15 +64,16 @@ export async function writeLayout(campaignPath: string, layout: Layout, fileSyst
 /** The value as a version-1 layout, its unusable positions dropped, or null when it is not one. */
 export function asLayout(value: unknown): Layout | null {
   if (!isObject(value) || value.studioLayout !== 1 || typeof value.campaignId !== "string" || !isObject(value.graphs)) return null;
-  const graphs: Record<string, Record<string, { x: number; y: number }>> = {};
+  // Built from entries, not by assignment: a node or graph named `__proto__` is an own key like any other.
+  const graphs: [string, Record<string, { x: number; y: number }>][] = [];
   for (const [graphId, nodes] of Object.entries(value.graphs)) {
     if (!isObject(nodes)) continue;
-    const positions: Record<string, { x: number; y: number }> = {};
+    const positions: [string, { x: number; y: number }][] = [];
     for (const [nodeId, at] of Object.entries(nodes))
-      if (isObject(at) && Number.isFinite(at.x) && Number.isFinite(at.y)) positions[nodeId] = { x: at.x as number, y: at.y as number };
-    graphs[graphId] = positions;
+      if (isObject(at) && Number.isFinite(at.x) && Number.isFinite(at.y)) positions.push([nodeId, { x: at.x as number, y: at.y as number }]);
+    graphs.push([graphId, Object.fromEntries(positions)]);
   }
-  return { studioLayout: 1, campaignId: value.campaignId, graphs };
+  return { studioLayout: 1, campaignId: value.campaignId, graphs: Object.fromEntries(graphs) };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
