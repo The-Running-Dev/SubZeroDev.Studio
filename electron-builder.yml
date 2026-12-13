@@ -1,12 +1,19 @@
 # Packages Studio for the three platforms the design's *Distribution* names. Each is built on its
 # own runner by `.github/workflows/release.yml`; nothing is published from here (`--publish never`),
-# the workflow attaches the files to the release itself.
+# the workflow attaches the files to the release itself. `publish` names the releases the packaged
+# app reads its updates from: electron-builder writes it into the app as `app-update.yml`, and writes
+# `latest.yml` (Windows) and `latest-linux.yml` beside the packages for the release to carry. The
+# owner and name are the ones `src/shell/updates.ts` links the macOS notice to.
 appId: dev.subzero.studio
 productName: SubZeroDev Studio
 artifactName: SubZeroDev-Studio-${version}-${os}-${arch}.${ext}
 directories:
   output: out
   buildResources: build-resources
+publish:
+  provider: github
+  owner: The-Running-Dev
+  repo: SubZeroDev.Studio
 files:
   - dist/**
   - schemas/**

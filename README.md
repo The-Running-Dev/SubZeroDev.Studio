@@ -5,8 +5,12 @@ Content tooling for SubZeroDev Game Engine campaigns: a visual editor, balancing
 
 Download the package for your platform from the
 [latest release](https://github.com/The-Running-Dev/SubZeroDev.Studio/releases/latest). Studio is
-not code-signed, so each platform asks you to confirm the first launch once. Updates are manual:
-install a newer release the same way.
+not code-signed, so each platform asks you to confirm the first launch once.
+
+Studio looks for a newer release each time it starts. On Windows and Linux it downloads one in the
+background and installs it when you quit Studio; nothing you have open is closed for it. On macOS it
+tells you a newer version exists and opens its release page if you ask; install it the same way as
+the first. If the check fails, Studio carries on and tries again at the next start.
 
 ### Windows
 
@@ -33,7 +37,8 @@ install a newer release the same way.
    ./SubZeroDev-Studio-<version>-linux-x86_64.AppImage
    ```
 
-   An AppImage needs FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04 and later).
+   An AppImage needs FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04 and later). An update
+   replaces the file with one named for the new version, in the same folder.
 
 ## Use
 
@@ -51,5 +56,6 @@ scenarios share names them first and waits for **Apply**.
 
 Releases are built by [the Release workflow](.github/workflows/release.yml). Set `version` in
 `package.json`, merge it, then push a tag `v<version>` on that commit; the workflow builds, checks
-and attaches the three packages. `npm run package` builds the current platform's package into
+and attaches the three packages, with the `latest.yml` and `latest-linux.yml` files that installed
+copies read to find a newer version. `npm run package` builds the current platform's package into
 `out/` locally.
