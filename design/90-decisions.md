@@ -4,6 +4,56 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-13 — S10: Studio keeps one window; a second launch hands its path to the first, and S10.3 is met in that one window
+
+Context: Invariant 14 and S10.3 read as one window per file: opening a path another window holds focuses that window. Studio has had one window since S1, and the author chose to keep it so.
+
+Chosen: A single-instance lock. A second launch with a path sends it to the first instance, which restores and focuses its window and opens the path there; the second exits. Opening the path the window already holds returns `already-open` and leaves the document, unsaved changes included, as it is. A window that has since moved to a new story gets the file back through `reloadFromDisk`. Open still does not ask about unsaved work in the window it replaces.
+
+Rejected: A window per file: the author answered "Keep one window", and every window-scoped piece (recovery keys, saves, checks) would need retesting across windows. Refusing a second launch outright: a double-click on a campaign file would do nothing.
+
+---
+
+### 2026-12-13 — S10: Two `StudioApi` members beyond the contract, `onOpenPath` and `restartChecks`
+
+Context: The main process learns of a path to open from a second launch, the command line and Open Recent; the window owns the open flow (findings, banners, unsaved state). S10.4's retry button has to start the engine host again, which only the main process can do.
+
+Chosen: `onOpenPath(listener)` delivers a path for the window to open through `openPath`, and `restartChecks()` starts a stopped host. Both are listed under the PR's "Differs from design". `reloadFromDisk` and `onExternalChange` are as contracted.
+
+Rejected: The main process opening the file itself and pushing the result: two open paths, one of which skips the window's in-flight-save wait. Restarting on the next check without a button: S10.4 asks for one, and a host that dies on every start would restart forever.
+
+---
+
+### 2026-12-13 — S10: An outside change is a folder watch plus a digest that differs; an unreadable or missing file is not a change
+
+Context: S10.1 needs Studio to notice the file changing on disk. Editors write by rename, which a watch on the file itself loses after the first change.
+
+Chosen: Watch the file's folder, filter on its name, settle for 100 ms, then compare `readDigest` with the digest Studio last read or wrote, after any save in flight. A file that is not JSON, not a campaign or not found is skipped: half-written and deleted files say nothing, and the next readable change is compared. A clean window reloads, clearing undo; a dirty one shows a banner and keeps the document. While a reload runs, edits queue behind it as they do behind a save, and apply to the reloaded document. A reload deletes the window's recovery copies, as a save does. `samePath` and `normalPath` are shared with the recovery key.
+
+Rejected: An unreadable file counting as a change: a save from another editor, caught mid-write, would raise a banner for a file that is fine a moment later. Polling the digest: a read per window per interval, and a change seen seconds late.
+
+---
+
+### 2026-12-13 — S10: The engine host restarts once a minute; a stopped host shows at the window's next check or open
+
+Context: S10.4 restarts a killed host and stops at a second death within a minute.
+
+Chosen: `restartingEngineHost` restarts on exit unless the last start was under 60 s ago, timed with `performance.now()`. A check in flight at the death is sent to the new host once; playtest calls in flight are answered as lost. Retry starts the minute again. A stopped host is reported as `host-unavailable` from the next check, and from an open, which would otherwise call the file `not-a-campaign`; the window then shows "checks are not running" with Retry. A death while idle sends the window nothing, and playtest sessions die with the host.
+
+Rejected: Pushing a stopped event to the window: one more channel for a state the next check finds within 300 ms of an edit. Keeping playtest sessions across a restart: the host holds them in memory, and replaying them is a slice of its own.
+
+---
+
+### 2026-12-13 — S10: Recent files live in `settings.json` and show as File > Open Recent
+
+Context: S10.5 keeps ten recent paths, most recent first, and drops one that is gone when opened.
+
+Chosen: `userData/settings.json`, written through a temporary file and a rename, holds `recentFiles`; `asSettings` rejects anything else, and a read falls back to the defaults. A recent-files change never writes over a file that is there but unreadable (a lock, a hand edit); it shows for the run only. Opening or saving a file moves it to the front; an open that finds it missing removes it. The menu is rebuilt on each change.
+
+Rejected: Electron's `app.addRecentDocument`: it exists only on Windows and macOS, keeps its own list Studio cannot read back on Windows, and cannot drop a missing file.
+
+---
+
 ### 2026-12-13 — S9: The window asks for recovery copies with `nextRecovery`, and `writeRecovery` takes the window's path
 
 Context: The contract gives the bridge `writeRecovery(document)` and `OpenedCampaign.recovery`, which offers a copy only when the author opens that campaign's file. After a crash, nothing opens a file, and a new story that was never saved has no file to open. The main process's file for a window also stays on the campaign opened before New Story (S8), so it cannot name the copy.

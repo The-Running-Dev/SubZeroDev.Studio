@@ -24,6 +24,15 @@
         <button id="recovery-restore" type="submit">Restore</button>
         <button id="recovery-discard" type="button">Discard</button>
       </form>
+      <div id="outside" class="banner" role="alert" hidden>
+        <span id="outside-message"></span>
+        <button id="outside-overwrite" type="button" hidden>Overwrite</button>
+        <button id="outside-reload" type="button" hidden>Reload</button>
+      </div>
+      <div id="engine-stopped" class="banner" role="alert" hidden>
+        <span>Studio's checks are not running: the engine host stopped twice in a minute.</span>
+        <button id="engine-retry" type="button">Retry</button>
+      </div>
       <p id="status" data-state="idle" role="status">Open a campaign file to check it.</p>
       <ul id="findings" aria-label="Findings"></ul>
       <section id="playtest" aria-label="Playtest" data-state="idle">

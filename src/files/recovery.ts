@@ -4,9 +4,10 @@
 // must act on: the shell shows a failed write as a warning, and an unreadable copy is skipped.
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { FileError, PortableCampaign, RecoveryEntry, Result } from "../shared/contract.js";
 import { fileError } from "./open.js";
+import { normalPath } from "./paths.js";
 import type { SaveFileSystem } from "./save.js";
 
 /** The contract's `files` recovery calls, bound to one folder. */
@@ -34,10 +35,8 @@ const KEY = /^[A-Za-z0-9-]+$/;
 
 /** The key of a saved campaign's copy: a hash of its full path, the same for every window and every start. */
 export function recoveryKey(campaignPath: string): string {
-  const full = resolve(campaignPath);
   // Windows and macOS file names ignore case by default; one file must not get two keys.
-  const normal = process.platform === "linux" ? full : full.toLowerCase();
-  return createHash("sha256").update(normal, "utf8").digest("hex").slice(0, 32);
+  return createHash("sha256").update(normalPath(campaignPath), "utf8").digest("hex").slice(0, 32);
 }
 
 export function recoveryFiles(folder: string, options: RecoveryFileOptions = {}): RecoveryFiles {

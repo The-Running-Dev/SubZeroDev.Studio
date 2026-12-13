@@ -26,9 +26,10 @@ type Lost = (message: string) => HostReply;
 
 /**
  * Starts the engine host in its own OS process. No call rejects: a lost process becomes an
- * `internal` finding for `check` and `host-unavailable` for a playtest call.
+ * `internal` finding for `check` and `host-unavailable` for a playtest call. `onExit` is told the
+ * process ended before any request waiting on it is answered as lost.
  */
-export function startEngineHost(): EngineHost {
+export function startEngineHost(onExit?: () => void): EngineHost {
   const child: UtilityProcess = utilityProcess.fork(fileURLToPath(new URL("./process.js", import.meta.url)), [], {
     serviceName: "Studio engine host",
   });
@@ -44,6 +45,7 @@ export function startEngineHost(): EngineHost {
   });
   child.on("exit", (code) => {
     exited = true;
+    onExit?.();
     for (const [id, waiting] of pending) {
       pending.delete(id);
       waiting.resolve(waiting.lost(`The engine host exited with code ${code} before it answered.`));
@@ -95,6 +97,6 @@ export function startEngineHost(): EngineHost {
   };
 }
 
-function lost(revision: Revision, message: string): CheckResult {
+export function lost(revision: Revision, message: string): CheckResult {
   return { revision, findings: [{ stage: "internal", severity: "error", code: null, message, location: null }], reachability: null };
 }

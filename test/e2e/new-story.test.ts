@@ -1,7 +1,7 @@
 // S8.3 and S8.4: a Playwright script starts the built application under Electron and, using only the
 // canvas, the forms and the menus, makes a story from nothing, saves it, reopens it and plays it to
 // each ending. The native file dialogs are the one thing replaced. Needs a build: `npm test` builds first.
-import { existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,13 +83,16 @@ describe("a story made from nothing (S8.3, S8.4)", () => {
       expect(await window.title()).toBe("first.campaign.json — SubZeroDev Studio");
       expect(existsSync(saved)).toBe(true);
 
-      // Reopened from the file it was saved to.
-      // Marks the editor the save left, so the wait sees the reopened campaign's rebuilt one.
-      await window.evaluate(() => (document.querySelector<HTMLElement>('#editor section[data-node-id="start"]')!.dataset["before"] = "true"));
+      // Reopened from what was saved. Opening the file the window holds leaves the window as it is
+      // (S10.3), so a copy of the saved bytes is opened instead.
+      const copy = join(dirname(saved), "copy.campaign.json");
+      copyFileSync(saved, copy);
+      await dialogs(app, copy);
       await window.click("#open");
       await window.waitForFunction(
         () =>
-          document.querySelector('#editor section[data-node-id="start"]:not([data-before])') !== null &&
+          document.title.startsWith("copy.campaign.json") &&
+          document.querySelector('#editor section[data-node-id="start"]') !== null &&
           document.getElementById("status")?.dataset["state"] === "opened",
       );
       expect(await window.locator("#graph-canvas g[data-node-id]").count()).toBe(5);

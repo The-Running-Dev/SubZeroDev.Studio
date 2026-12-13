@@ -209,7 +209,7 @@ Acceptance:
 Out of scope: version history, recovery across machines.
 
 ## S10 — Stay safe when something else touches the file
-Status: todo
+Status: done
 Delivers: An author never silently loses work to another program, a second Studio window, or the engine process
           dying. Studio asks before anything is overwritten, and keeps checking going.
 Touches: `files` (`watchCampaignFile`, `changed-on-disk`, `readSettings`, `writeSettings`), `bridge`
