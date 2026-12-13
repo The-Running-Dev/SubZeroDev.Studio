@@ -307,3 +307,30 @@ button.message {
 #map-details label {
   margin-right: 12px;
 }
+
+#tables:not([hidden]) {
+  display: grid;
+  grid-template-columns: max-content max-content 1fr;
+  gap: 12px;
+  align-items: start;
+  margin-top: 16px;
+}
+
+#tables > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#row-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+#row-form textarea[readonly] {
+  font-family: monospace;
+  min-height: 4em;
+  opacity: 0.8;
+}
