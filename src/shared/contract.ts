@@ -92,6 +92,16 @@ export interface Layout {
   readonly graphs: Readonly<Record<string, Readonly<Record<string, { readonly x: number; readonly y: number }>>>>;
 }
 
+export type GraphKind = "story" | "world" | "event-chain";
+export interface GraphNode { readonly id: string; readonly label: string; readonly at: string }
+export interface GraphEdge { readonly from: string; readonly to: string; readonly label: string; readonly at: string }
+export interface GraphProjection {
+  readonly kind: GraphKind;
+  readonly graphId: string;
+  readonly nodes: readonly GraphNode[];
+  readonly edges: readonly GraphEdge[];
+}
+
 export interface RecoveryEntry {
   readonly studioRecovery: 1;
   readonly key: string;
@@ -143,7 +153,7 @@ export type StudioError =
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
   | { readonly kind: "already-open"; readonly path: string };
 
-/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls; later slices add the rest. */
+/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls, S5 `writeLayout`; later slices add the rest. */
 export interface StudioApi {
   openDialog(): Promise<Result<OpenedCampaign | null, StudioError>>;
   openPath(path: string): Promise<Result<OpenedCampaign, StudioError>>;
@@ -153,5 +163,6 @@ export interface StudioApi {
   playtestAct(actionId: string, params?: ActionParams): Promise<Result<PlaytestView, StudioError>>;
   playtestReport(report: ResultReport): Promise<Result<PlaytestView, StudioError>>;
   stopPlaytest(): Promise<void>;
+  writeLayout(layout: Layout): Promise<Result<void, StudioError>>;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
 }

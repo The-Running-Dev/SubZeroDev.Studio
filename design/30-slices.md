@@ -124,7 +124,7 @@ Acceptance:
 Out of scope: the graph canvas, saving or loading playtest sessions, playtests of included campaigns.
 
 ## S5 — Shape a story on a graph
-Status: todo
+Status: done
 Delivers: An author sees a story as a graph of scenes joined by choices, drags scenes where they want them, adds and
           removes scenes and choices, and finds the arrangement as they left it when they reopen the campaign.
 Touches: `document` (`graphs` for story graphs, the edits that add and remove nodes and transitions), `files`

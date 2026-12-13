@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
 import { startEngineHost, type EngineHost } from "../engine-host/client.js";
 import { CHANNELS, EVENTS } from "../bridge/channels.js";
+import { asLayout, writeLayout } from "../files/layout.js";
 import { saveCampaignFile } from "../files/save.js";
 import type { ActionParams, CheckResult, OpenedCampaign, PlaytestView, Result, ResultReport, SavedCampaign, StudioError } from "../shared/contract.js";
 import { menuTemplate } from "./menu.js";
@@ -77,6 +78,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     asStudioResult(await engineHost.playtestReport(event.sender.id, report as ResultReport)),
   );
   ipcMain.handle(CHANNELS.stopPlaytest, (event) => gate.stop(event.sender.id));
+  ipcMain.handle(CHANNELS.writeLayout, (event, layout: unknown): Promise<Result<void, StudioError>> => saveLayout(files.pathOf(event.sender.id), layout));
 
   app.on("window-all-closed", () => {
     engineHost.dispose();
@@ -94,6 +96,15 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     void gate.closed(windowId);
   });
   return { engineHost, window };
+}
+
+/** Writes the open campaign's sidecar. A window with no file, or a value that is not a layout, writes nothing. */
+async function saveLayout(path: string | null, value: unknown): Promise<Result<void, StudioError>> {
+  if (path === null) return { ok: false, error: { kind: "file", error: { kind: "not-found", path: "" } } };
+  const layout = asLayout(value);
+  if (layout === null) return { ok: false, error: { kind: "file", error: { kind: "io", path, code: "UNSUPPORTED_LAYOUT" } } };
+  const written = await writeLayout(path, layout);
+  return written.ok ? written : { ok: false, error: { kind: "file", error: written.error } };
 }
 
 function createWindow(): BrowserWindow {

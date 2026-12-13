@@ -115,3 +115,65 @@ main {
   gap: 12px;
   padding: 2px 0;
 }
+
+#graph {
+  margin-top: 16px;
+}
+
+#graph .controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+#graph .canvas {
+  overflow: auto;
+  max-height: 60vh;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+#graph-canvas {
+  display: block;
+}
+
+#graph-canvas line {
+  stroke: color-mix(in srgb, currentColor 35%, transparent);
+  stroke-width: 1;
+}
+
+#graph-canvas g[data-node-id] {
+  cursor: grab;
+}
+
+#graph-canvas g[data-node-id] rect {
+  fill: Canvas;
+  stroke: color-mix(in srgb, currentColor 50%, transparent);
+}
+
+#graph-canvas g[data-selected="true"] rect {
+  stroke: Highlight;
+  stroke-width: 2;
+}
+
+#graph-canvas text {
+  fill: CanvasText;
+  font-size: 12px;
+  user-select: none;
+}
+
+#editor section[data-selected="true"] h2 {
+  color: Highlight;
+}
+
+#editor h2 {
+  cursor: pointer;
+}
+
+#editor .choice-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 6px 16em;
+  padding-left: 12px;
+}

@@ -28,6 +28,13 @@ export function storyTextFields(document: PortableCampaign): readonly NodeFields
   });
 }
 
+/** The kind of a story-graph node, or null when the document has no such node. */
+export function nodeKind(document: PortableCampaign, nodeId: string): string | null {
+  const nodes = (document.campaign.content as { nodes?: Record<string, { kind?: unknown }> }).nodes ?? {};
+  const kind = Object.hasOwn(nodes, nodeId) ? nodes[nodeId]?.kind : undefined;
+  return typeof kind === "string" ? kind : null;
+}
+
 /** The text a key field's key stands for, or "" when the field or its string is missing. */
 export function textAt(document: PortableCampaign, at: string): string {
   let value: unknown = document;

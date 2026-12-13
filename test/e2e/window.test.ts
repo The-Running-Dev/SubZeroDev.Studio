@@ -56,6 +56,17 @@ interface ProbeReport {
     readonly restarted: { revision: string; stale: string; seed: string; text: string };
   };
   readonly broken: { window: ShownWindow; startDisabled: boolean; paneAfterMenu: { state: string; status: string } };
+  readonly graph: {
+    readonly nodes: number;
+    readonly lines: number;
+    readonly townBefore: { x: number; y: number };
+    readonly townDragged: { x: number; y: number };
+    readonly dirtyAfterDrag: boolean;
+    readonly nodesAfterAdd: number;
+    readonly sidecar: unknown;
+    readonly reopened: { town: { x: number; y: number }; nodes: number; window: ShownWindow };
+  };
+  readonly badLayout: { window: ShownWindow; nodes: number };
 }
 
 /** S4's route under Node: the same campaign and seed, the import reported with 100 hit points, then the road. */
@@ -124,14 +135,29 @@ function expectedFindings(): ShownFinding[] {
 }
 
 describe("the Studio window", () => {
-  it("opens, checks, edits and plays campaigns in a window without Node (S1.1, S1.2, S1.3, S1.7, S3, S4)", { timeout: 360_000 }, async () => {
+  it("opens, checks, edits, plays and lays out campaigns in a window without Node (S1.1, S1.2, S1.3, S1.7, S3, S4, S5)", { timeout: 540_000 }, async () => {
     const original = readFileSync(HOLLOW_MOON_PATH, "utf8");
     const broken = readHollowMoon() as { campaign: { content: { startNodeId: string } } };
     broken.campaign.content.startNodeId = "nowhere";
-    const folder = writeFiles({ "format1.json": '{"formatVersion": 1}', "editable.campaign.json": original, "broken.campaign.json": JSON.stringify(broken) });
+    const folder = writeFiles({
+      "format1.json": '{"formatVersion": 1}',
+      "editable.campaign.json": original,
+      "broken.campaign.json": JSON.stringify(broken),
+      "laid.campaign.json": original,
+      "bad-layout.campaign.json": original,
+      "bad-layout.studio.json": JSON.stringify({ studioLayout: 2, campaignId: "hollow-moon", graphs: { story: { town: { x: 1, y: 2 } } } }),
+    });
     const missing = join(folder, "missing.json");
     const editable = join(folder, "editable.campaign.json");
-    const running = runProbe({ format1: join(folder, "format1.json"), hollowMoon: HOLLOW_MOON_PATH, missing, editable, broken: join(folder, "broken.campaign.json") });
+    const running = runProbe({
+      format1: join(folder, "format1.json"),
+      hollowMoon: HOLLOW_MOON_PATH,
+      missing,
+      editable,
+      broken: join(folder, "broken.campaign.json"),
+      laid: join(folder, "laid.campaign.json"),
+      badLayout: join(folder, "bad-layout.campaign.json"),
+    });
     // Computed while the application runs; Hollow Moon's bounded search takes tens of seconds.
     const expected = expectedFindings();
     const report = await running;
@@ -191,5 +217,27 @@ describe("the Studio window", () => {
     expect(report.broken.window.findings.some((finding) => finding.severity === "error")).toBe(true);
     expect(report.broken.startDisabled).toBe(true);
     expect(report.broken.paneAfterMenu).toEqual({ state: "idle", status: "" });
+
+    // S5.1 in the window: one node per scene and one line per transition.
+    expect(report.graph.nodes).toBe(85);
+    expect(report.graph.lines).toBe(699);
+    // S5.4: the dragged node moved by the mouse's distance, the layout alone does not dirty the
+    // campaign, and the save wrote the sidecar with that position; reopening puts it back there.
+    expect(report.graph.townDragged).toEqual({ x: report.graph.townBefore.x + 40, y: report.graph.townBefore.y + 32 });
+    expect(report.graph.dirtyAfterDrag).toBe(false);
+    expect(report.graph.nodesAfterAdd).toBe(86);
+    expect(report.graph.sidecar).toEqual({ studioLayout: 1, campaignId: "hollow-moon", graphs: { story: { town: report.graph.townDragged } } });
+    const laid = JSON.parse(readFileSync(join(folder, "laid.campaign.json"), "utf8")) as PortableCampaign;
+    expect(laid.strings["hollow-moon.scene.text"]).toBe("");
+    expect(report.graph.reopened.town).toEqual(report.graph.townDragged);
+    expect(report.graph.reopened.nodes).toBe(86);
+    expect(report.graph.reopened.window.findings.filter((finding) => finding.code === "studio-layout")).toEqual([]);
+
+    // S5.5: an unreadable sidecar opens the campaign with automatic layout and exactly one warning.
+    expect(report.badLayout.window.state).toBe("opened");
+    expect(report.badLayout.nodes).toBe(85);
+    const layoutWarnings = report.badLayout.window.findings.filter((finding) => finding.code === "studio-layout");
+    expect(layoutWarnings).toHaveLength(1);
+    expect(layoutWarnings[0]).toMatchObject({ stage: "internal", severity: "warning" });
   });
 });

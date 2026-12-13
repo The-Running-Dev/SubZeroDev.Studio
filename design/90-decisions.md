@@ -4,6 +4,36 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-13 — S5: Removing a scene leaves the choices that went to it pointing nowhere
+
+Context: A scene can be the target of choices, branches, results and transitions in other scenes. Removing it has to do something about those.
+
+Chosen: The removal takes out the scene and the strings only it used, and nothing else. The gotos that named it stay, the engine reports each as a missing node, the canvas draws no line for them, and the editor's goto list shows the target as "(missing)" so it can be pointed elsewhere. One undo restores the scene.
+
+Rejected: Removing every transition into the scene too: a choice the author wrote silently disappears, and a branch's `otherwise` cannot be removed at all. Refusing to remove a scene that something still reaches: the author has to unpick every reference first, in a graph of 699 transitions.
+
+---
+
+### 2026-12-13 — S5: The layout sidecar is written after the save, and only what cannot be used in it is a warning
+
+Context: The design says a save writes the sidecar "the same way" as the campaign, and that a missing or bad sidecar opens with automatic layout and a warning. Every campaign has no sidecar until its first save, and a sidecar can be readable but name a scene that has since been removed.
+
+Chosen: The window calls `writeLayout` once the save returns, with the positions the author placed (dragged, or read from the sidecar) for scenes that still exist. A failure there is a warning, not a failed save: the campaign is already written. A missing sidecar opens with automatic layout and no warning. A sidecar naming a missing scene keeps every other position and gives one warning naming the ignored scenes. The warning is stage `internal`, code `studio-layout`, and stays in the findings until a save writes the layout again. Automatic layout is a breadth-first walk from the start scene, columns by distance, written here rather than taken from a layout library.
+
+Rejected: Writing the sidecar inside `save`: the save's result would have to carry a second file's outcome, and a full disk while writing positions would report the campaign as unsaved. Warning on a missing sidecar: every campaign opened for the first time would show it. Discarding a whole sidecar for one missing scene: removing a scene would lose every other position. A layout dependency such as dagre: a new dependency for a few lines of deterministic code.
+
+---
+
+### 2026-12-13 — S5: Studio-allocated keys are the ones this window's history added
+
+Context: S5.3 removes a key when its last reference goes, but only a key Studio allocated. Nothing in the campaign file records who wrote a key.
+
+Chosen: A key counts as allocated when a step in the window's undo history, before the cursor, both added `/strings/<key>` and set a reference to it. A key allocated in an earlier session stays behind as an unused string after a reopen.
+
+Rejected: A list of allocated keys in the layout sidecar: the sidecar is optional, and deleting it would then change what an edit removes. Treating every key of the `<campaign>.<node>.<field>` shape as allocated: an author's hand-written key of that shape would be deleted. Never removing keys: S5.3 fails.
+
+---
+
 ### 2026-12-12 — S4: In a playtest, the author reports the results a host would
 
 Context: Hollow Moon's encounters are fought by its host, not by the engine. The campaign's `awaits` nodes wait on a result the host reports through `SessionLayer.reportResult`, and both of its endings lie behind such reports: `fallen` needs `hp` at 0, which only a wave's report sets, and `beacon-lit` needs `cleared_beacon`, which only the gate and beacon waves or the start import set. The contract's playtest surface submitted actions only, so a playtest stopped at the first encounter and S4.2 could not pass. A breadth-first search over every available action found no ending in 4,299 states.

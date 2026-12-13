@@ -24,6 +24,15 @@
         <div id="playtest-actions" aria-label="Actions"></div>
         <form id="playtest-result" aria-label="Result" hidden></form>
       </section>
+      <section id="graph" aria-label="Story graph">
+        <div class="controls">
+          <button id="scene-add" type="button" disabled>Add scene</button>
+          <button id="scene-remove" type="button" disabled>Remove scene</button>
+          <button id="choice-add" type="button" disabled>Add choice</button>
+          <span id="graph-selection"></span>
+        </div>
+        <div class="canvas"><svg id="graph-canvas" role="img" aria-label="Story graph canvas"></svg></div>
+      </section>
       <div id="editor" aria-label="Story text"></div>
     </main>
   </body>

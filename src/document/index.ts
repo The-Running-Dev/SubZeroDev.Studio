@@ -63,7 +63,35 @@ export function markSaved(campaign: OpenCampaign, path: string, diskDigest: stri
   return make({ ...fields(campaign), path, savedRevision: campaign.revision, diskDigest }, historyOf(campaign));
 }
 
-/** A key for new text: `<campaign id>.<entity id>.<field>`, with `-2`, `-3`… added when that key is taken. */
+/**
+ * The keys this window allocated: those an applied step (one before the undo cursor) added to
+ * `strings` together with a reference to them. A step that only fills in the missing string of a key
+ * the body already held did not allocate it. A key allocated in an earlier session is not known here,
+ * so it is kept, which is the safe side of invariant 7: an unused string, never a lost one.
+ */
+export function allocatedKeys(campaign: OpenCampaign): ReadonlySet<LocKey> {
+  const history = historyOf(campaign);
+  const keys = new Set<LocKey>();
+  for (const step of history.steps.slice(0, history.cursor)) {
+    const referenced = new Set<string>();
+    for (const operation of step.forward)
+      if (operation.op !== "remove" && !operation.path.startsWith("/strings/")) collectStrings(operation.value, referenced);
+    for (const operation of step.forward) {
+      if (operation.op !== "add" || !operation.path.startsWith("/strings/")) continue;
+      const key = parsePointer(operation.path)?.[1];
+      if (key !== undefined && referenced.has(key)) keys.add(key);
+    }
+  }
+  return keys;
+}
+
+function collectStrings(value: unknown, into: Set<string>): void {
+  if (typeof value === "string") into.add(value);
+  else if (Array.isArray(value)) for (const item of value) collectStrings(item, into);
+  else if (typeof value === "object" && value !== null) for (const child of Object.values(value)) collectStrings(child, into);
+}
+
+/** A key for new text:`<campaign id>.<entity id>.<field>`, with `-2`, `-3`… added when that key is taken. */
 export function allocateKey(document: PortableCampaign, entityId: string, field: string): LocKey {
   const base = `${document.campaign.id}.${entityId}.${field}`;
   if (!Object.hasOwn(document.strings, base)) return base;

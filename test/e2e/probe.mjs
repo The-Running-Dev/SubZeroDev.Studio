@@ -2,11 +2,12 @@
 // against the built `dist/`, drives the window the way a person would, and prints one JSON line
 // beginning `PROBE:` for `window.test.ts` to assert on. The native file dialog is replaced by a
 // queue of paths from STUDIO_PROBE_FILES.
+import { existsSync, readFileSync } from "node:fs";
 import { app } from "electron";
 import { startStudio } from "../../dist/shell/studio.js";
 
 const files = JSON.parse(process.env.STUDIO_PROBE_FILES ?? "{}");
-const chosen = [files.format1, files.hollowMoon, files.editable, files.broken];
+const chosen = [files.format1, files.hollowMoon, files.editable, files.broken, files.laid, files.laid, files.badLayout];
 
 // Not awaited at the top level: Electron emits `ready` only once an ESM entry has finished evaluating.
 void probe();
@@ -101,6 +102,47 @@ try {
   window.webContents.send("studio:menu-command", "start-playtest");
   await new Promise((resolve) => setTimeout(resolve, 1000));
   report.broken.paneAfterMenu = await page(`({ state: ${pane}.dataset.state, status: document.getElementById("playtest-status").textContent })`);
+
+  // S5: the story graph of a fresh copy, a node dragged with the mouse, a scene added, saved, and reopened.
+  const node = (id) => `document.querySelector('#graph-canvas g[data-node-id="${id}"]')`;
+  await page(`document.getElementById("open").click()`);
+  await waitFor(page, `document.title.includes("laid") && ${node("town")} !== null`);
+  report.graph = {
+    nodes: await page(`document.querySelectorAll("#graph-canvas g[data-node-id]").length`),
+    lines: await page(`document.querySelectorAll("#graph-canvas line").length`),
+    townBefore: await page(`({ x: Number(${node("town")}.dataset.x), y: Number(${node("town")}.dataset.y) })`),
+  };
+  await page(`${node("town")}.scrollIntoView({ block: "center", inline: "center" })`);
+  const box = await page(`(() => { const box = ${node("town")}.getBoundingClientRect(); return { x: Math.round(box.left + 20), y: Math.round(box.top + 10) }; })()`);
+  window.webContents.sendInputEvent({ type: "mouseDown", x: box.x, y: box.y, button: "left", clickCount: 1 });
+  for (let step = 1; step <= 4; step++) window.webContents.sendInputEvent({ type: "mouseMove", x: box.x + step * 10, y: box.y + step * 8, button: "left" });
+  window.webContents.sendInputEvent({ type: "mouseUp", x: box.x + 40, y: box.y + 32, button: "left", clickCount: 1 });
+  await waitFor(page, `Number(${node("town")}.dataset.x) !== ${report.graph.townBefore.x}`);
+  report.graph.townDragged = await page(`({ x: Number(${node("town")}.dataset.x), y: Number(${node("town")}.dataset.y) })`);
+  report.graph.dirtyAfterDrag = await page(`document.title.startsWith("●")`);
+  await page(`document.getElementById("scene-add").click()`);
+  await waitFor(page, `${node("scene")} !== null && document.querySelector('#editor section[data-node-id="scene"]') !== null`);
+  report.graph.nodesAfterAdd = await page(`document.querySelectorAll("#graph-canvas g[data-node-id]").length`);
+  window.webContents.send("studio:menu-command", "save");
+  await waitFor(page, `!document.title.startsWith("●")`);
+  const sidecar = files.laid.replace(/\.campaign\.json$/, ".studio.json");
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(sidecar) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  report.graph.sidecar = JSON.parse(readFileSync(sidecar, "utf8"));
+  // Marks the editor the save left, so the wait below sees the reopened campaign's rebuilt editor.
+  await page(`document.querySelector('#editor section[data-node-id="scene"]').dataset.probeBefore = "true"`);
+  await page(`document.getElementById("open").click()`);
+  await waitFor(page, `document.querySelector('#editor section[data-node-id="scene"]:not([data-probe-before])') !== null && document.getElementById("status").dataset.state === "opened"`, 180_000);
+  report.graph.reopened = {
+    town: await page(`({ x: Number(${node("town")}.dataset.x), y: Number(${node("town")}.dataset.y) })`),
+    nodes: await page(`document.querySelectorAll("#graph-canvas g[data-node-id]").length`),
+    window: await readWindow(page),
+  };
+
+  // S5.5: a sidecar Studio cannot read; the campaign opens anyway, with one warning.
+  await page(`document.getElementById("open").click()`);
+  await waitFor(page, `document.title.includes("bad-layout") && document.getElementById("status").dataset.state === "opened"`, 180_000);
+  report.badLayout = { window: await readWindow(page), nodes: await page(`document.querySelectorAll("#graph-canvas g[data-node-id]").length`) };
 
   console.log(`PROBE:${JSON.stringify(report)}`);
   app.exit(0);

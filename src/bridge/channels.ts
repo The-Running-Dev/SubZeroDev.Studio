@@ -11,6 +11,7 @@ export const CHANNELS = {
   playtestAct: "studio:playtest-act",
   playtestReport: "studio:playtest-report",
   stopPlaytest: "studio:stop-playtest",
+  writeLayout: "studio:write-layout",
 } as const;
 
 /** Messages the main process sends a window (`webContents.send`). */
