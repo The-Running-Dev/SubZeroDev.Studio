@@ -7,7 +7,7 @@ import { app } from "electron";
 import { startStudio } from "../../dist/shell/studio.js";
 
 const files = JSON.parse(process.env.STUDIO_PROBE_FILES ?? "{}");
-const chosen = [files.format1, files.hollowMoon, files.editable, files.broken, files.laid, files.laid, files.badLayout];
+const chosen = [files.format1, files.hollowMoon, files.editable, files.broken, files.laid, files.badLayout, files.laid];
 
 // Not awaited at the top level: Electron emits `ready` only once an ESM entry has finished evaluating.
 void probe();
@@ -149,20 +149,20 @@ try {
   const deadline = Date.now() + 10_000;
   while (!existsSync(sidecar) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
   report.graph.sidecar = JSON.parse(readFileSync(sidecar, "utf8"));
-  // Marks the editor the save left, so the wait below sees the reopened campaign's rebuilt editor.
-  await page(`document.querySelector('#editor section[data-node-id="scene"]').dataset.probeBefore = "true"`);
+  // S5.5: a sidecar Studio cannot read; the campaign opens anyway, with one warning.
   await page(`document.getElementById("open").click()`);
-  await waitFor(page, `document.querySelector('#editor section[data-node-id="scene"]:not([data-probe-before])') !== null && document.getElementById("status").dataset.state === "opened"`, 180_000);
+  await waitFor(page, `document.title.includes("bad-layout") && document.getElementById("status").dataset.state === "opened"`, 180_000);
+  report.badLayout = { window: await readWindow(page), nodes: await page(`document.querySelectorAll("#graph-canvas g[data-node-id]").length`) };
+
+  // Reopened from disk. Opening the file the window holds leaves the window as it is (S10.3), so the
+  // bad-layout campaign above comes between.
+  await page(`document.getElementById("open").click()`);
+  await waitFor(page, `document.title.includes("laid") && document.querySelector('#editor section[data-node-id="scene"]') !== null && document.getElementById("status").dataset.state === "opened"`, 180_000);
   report.graph.reopened = {
     town: await page(`({ x: Number(${node("town")}.dataset.x), y: Number(${node("town")}.dataset.y) })`),
     nodes: await page(`document.querySelectorAll("#graph-canvas g[data-node-id]").length`),
     window: await readWindow(page),
   };
-
-  // S5.5: a sidecar Studio cannot read; the campaign opens anyway, with one warning.
-  await page(`document.getElementById("open").click()`);
-  await waitFor(page, `document.title.includes("bad-layout") && document.getElementById("status").dataset.state === "opened"`, 180_000);
-  report.badLayout = { window: await readWindow(page), nodes: await page(`document.querySelectorAll("#graph-canvas g[data-node-id]").length`) };
 
   console.log(`PROBE:${JSON.stringify(report)}`);
   app.exit(0);

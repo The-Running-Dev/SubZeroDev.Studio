@@ -29,6 +29,16 @@ export class WindowFiles {
     return this.#files.get(windowId)?.path ?? null;
   }
 
+  /** The digest of what the window last read from or wrote to its file, or null before it has one. */
+  digestOf(windowId: number): string | null {
+    return this.#files.get(windowId)?.digest ?? null;
+  }
+
+  /** Settles once the window's saves asked for so far have, whatever their result. */
+  async settled(windowId: number): Promise<void> {
+    await this.#queues.get(windowId);
+  }
+
   closed(windowId: number): void {
     this.#files.delete(windowId);
     this.#queues.delete(windowId);

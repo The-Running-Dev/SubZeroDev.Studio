@@ -54,6 +54,11 @@ const addEndingButton = element<HTMLButtonElement>("ending-add");
 const selection = element<HTMLSpanElement>("graph-selection");
 const recoveryForm = element<HTMLFormElement>("recovery");
 const recoveryMessage = element<HTMLSpanElement>("recovery-message");
+const outside = element<HTMLDivElement>("outside");
+const outsideMessage = element<HTMLSpanElement>("outside-message");
+const overwriteButton = element<HTMLButtonElement>("outside-overwrite");
+const reloadButton = element<HTMLButtonElement>("outside-reload");
+const engineStopped = element<HTMLDivElement>("engine-stopped");
 const canvas = createCanvas(document.getElementById("graph-canvas") as unknown as SVGSVGElement, {
   select: (nodeId) => select(nodeId, true),
   moved: (nodeId, at) => {
@@ -145,6 +150,11 @@ resultForm.addEventListener("submit", (event) => {
   void reportResult();
 });
 window.studio.onMenuCommand((command) => void onMenu(command));
+window.studio.onExternalChange(() => void changedOnDisk());
+window.studio.onOpenPath((path) => void openFromPath(path));
+overwriteButton.addEventListener("click", () => void save(false, true));
+reloadButton.addEventListener("click", () => void reloadFromDisk(null));
+element<HTMLButtonElement>("engine-retry").addEventListener("click", () => void restartChecks());
 recoveryForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void restoreOffered();
@@ -204,7 +214,7 @@ async function openFromDialog(): Promise<void> {
       show("idle", "No file opened.", []);
       return;
     }
-    render(opened as Result<OpenedCampaign, StudioError>);
+    showOpened(await unlessHeld(opened as Result<OpenedCampaign, StudioError>));
   } catch (error) {
     show("rejected", `Studio could not open the file: ${error instanceof Error ? error.message : String(error)}`, []);
   } finally {
@@ -212,12 +222,48 @@ async function openFromDialog(): Promise<void> {
   }
 }
 
+/** Opens a path the shell sent: from File > Open Recent, or named by a launch. */
+async function openFromPath(path: string): Promise<void> {
+  if (saving) {
+    afterSave.push(() => void openFromPath(path));
+    return;
+  }
+  show("checking", "Opening and checking…", []);
+  try {
+    showOpened(await unlessHeld(await window.studio.openPath(path)));
+  } catch (error) {
+    show("rejected", `Studio could not open the file: ${error instanceof Error ? error.message : String(error)}`, []);
+  }
+}
+
+/**
+ * The shell answers `already-open` for the file the window has (invariant 14). A window still showing
+ * that file keeps its campaign, unsaved changes and all ("held"); one that has moved on to a new story
+ * since gets the file back from disk.
+ */
+async function unlessHeld(opened: Result<OpenedCampaign, StudioError>): Promise<Result<OpenedCampaign, StudioError> | "held"> {
+  if (opened.ok || opened.error.kind !== "already-open") return opened;
+  if (campaign?.path === opened.error.path) return "held";
+  return window.studio.reloadFromDisk();
+}
+
+function showOpened(opened: Result<OpenedCampaign, StudioError> | "held"): void {
+  if (opened !== "held") {
+    render(opened);
+    return;
+  }
+  refreshFindings();
+  if (currentFindings === null) show("checking", `${campaign?.path ?? "New campaign"}: checking…`, displayed([]));
+}
+
 function render(opened: Result<OpenedCampaign, StudioError>): void {
   if (!opened.ok) {
     const findings = opened.error.kind === "not-a-campaign" ? opened.error.findings : [];
     show("rejected", describeStudioError(opened.error), findings);
+    if (hostStopped(opened.error)) engineStopped.hidden = false;
     return;
   }
+  hideOutside();
   const { path, document, digest, findings } = opened.value;
   checks.dispose();
   campaign = openCampaign(path, document, digest);
@@ -254,6 +300,7 @@ function startNewStory(id: string, title: string): void {
   restoreWarning = null;
   placed = new Map();
   selected = null;
+  hideOutside();
   endPlaytest("");
   void window.studio.stopPlaytest();
   // The last campaign's findings point at its scenes; they go now, not when the first check answers.
@@ -364,8 +411,10 @@ async function restoreOffered(): Promise<void> {
     show("rejected", describeStudioError(answered.error), []);
     return;
   }
-  const opened = entry.campaignPath === null ? null : await window.studio.openPath(entry.campaignPath);
-  if (opened?.ok === true) render(opened);
+  const opened = entry.campaignPath === null ? null : await unlessHeld(await window.studio.openPath(entry.campaignPath));
+  // A window already showing the copy's campaign, clean, restores the copy over it as it is.
+  if (opened === "held") showOpened(opened);
+  else if (opened?.ok === true) render(opened);
   else {
     const reason = opened === null ? null : describeStudioError(opened.error);
     const { id, title } = entry.document.campaign as { id?: unknown; title?: unknown };
@@ -428,20 +477,33 @@ async function check(revision: number): Promise<void> {
   }
   // An answer for a document the window has moved past is dropped (invariant 9). Comparing the
   // document too keeps a reopened campaign, which starts again at revision 0, from taking an old answer.
-  if (!result.ok || !checks.isCurrent(result.value.revision) || campaign?.document !== asked) return;
+  if (!checks.isCurrent(revision) || campaign?.document !== asked) return;
+  if (!result.ok) {
+    if (hostStopped(result.error)) engineStopped.hidden = false;
+    return;
+  }
+  engineStopped.hidden = true;
+  if (!checks.isCurrent(result.value.revision)) return;
   currentFindings = result.value.findings;
   showFindings(result.value);
 }
 
-/** Saves over the window's file, or, with `asNew`, where the author picks: a new campaign has no file yet. */
-async function save(asNew: boolean): Promise<void> {
+/**
+ * Saves over the window's file, or, with `asNew`, where the author picks: a new campaign has no file yet.
+ * A file changed outside Studio is not written over unless the author chose `overwrite` (S10.2).
+ */
+async function save(asNew: boolean, overwrite = false): Promise<void> {
   if (campaign === null || saving) return;
   saving = true;
+  hideOutside();
   const { document, revision } = campaign;
   try {
-    const saved = asNew ? await window.studio.saveAs(document, revision) : await window.studio.save(document, revision, false);
+    const saved = asNew ? await window.studio.saveAs(document, revision) : await window.studio.save(document, revision, overwrite);
     if (!saved.ok) {
       show("rejected", describeStudioError(saved.error), displayed(currentFindings ?? []));
+      if (saved.error.kind === "file" && saved.error.error.kind === "changed-on-disk") {
+        showOutside(`${recoveryName(saved.error.error.path)} changed on disk since Studio last read or wrote it.`, true);
+      }
       return;
     }
     // A cancelled dialog wrote nothing: the window keeps its file, if it had one, and stays dirty.
@@ -460,6 +522,77 @@ async function save(asNew: boolean): Promise<void> {
     // Edits made while saving apply now, after the save: they leave the window dirty.
     for (const change of afterSave.splice(0)) change();
   }
+}
+
+/**
+ * The window's file changed outside Studio. A clean window loads it again, history and all gone; a dirty
+ * one keeps its document and says so, and its next save asks before writing over the file (S10.1).
+ */
+async function changedOnDisk(): Promise<void> {
+  if (saving) {
+    afterSave.push(() => void changedOnDisk());
+    return;
+  }
+  const open = campaign;
+  if (open === null || open.path === null) return;
+  if (open.dirty) {
+    showOutside(`${recoveryName(open.path)} changed on disk. Your unsaved changes are kept; saving asks before writing over it.`, false);
+    return;
+  }
+  await reloadFromDisk(`${recoveryName(open.path)} changed on disk and was reloaded.`);
+}
+
+/**
+ * Loads the window's file again as it is on disk, dropping its unsaved changes and its history. Edits
+ * made meanwhile wait, as they wait for a save, and apply to what was loaded.
+ */
+async function reloadFromDisk(message: string | null): Promise<void> {
+  if (saving) {
+    afterSave.push(() => void reloadFromDisk(message));
+    return;
+  }
+  saving = true;
+  hideOutside();
+  try {
+    let reloaded: Result<OpenedCampaign, StudioError>;
+    try {
+      reloaded = await window.studio.reloadFromDisk();
+    } catch (error) {
+      reloaded = { ok: false, error: { kind: "file", error: { kind: "io", path: campaign?.path ?? "", code: error instanceof Error ? error.message : String(error) } } };
+    }
+    render(reloaded);
+    if (reloaded.ok && message !== null) showOutside(message, false);
+  } finally {
+    saving = false;
+    for (const change of afterSave.splice(0)) change();
+  }
+}
+
+/** Shows the banner about the file on disk; `choose` adds Overwrite and Reload. */
+function showOutside(message: string, choose: boolean): void {
+  outsideMessage.textContent = message;
+  overwriteButton.hidden = !choose;
+  reloadButton.hidden = !choose;
+  outside.hidden = false;
+}
+
+function hideOutside(): void {
+  outside.hidden = true;
+}
+
+/** The retry button: starts the engine host again and checks the revision the window holds. */
+async function restartChecks(): Promise<void> {
+  engineStopped.hidden = true;
+  try {
+    await window.studio.restartChecks();
+  } catch (error) {
+    console.error(error);
+  }
+  if (campaign !== null) checks.edited(campaign.revision);
+}
+
+function hostStopped(error: StudioError): boolean {
+  return error.kind === "playtest" && error.error.kind === "host-unavailable";
 }
 
 /**

@@ -91,6 +91,14 @@ export type FileError =
   | { readonly kind: "no-space"; readonly path: string }
   | { readonly kind: "io"; readonly path: string; readonly code: string };
 
+/** User-data `settings.json`. */
+export interface Settings {
+  readonly studioSettings: 1;
+  /** Most recent first, at most 10. */
+  readonly recentFiles: readonly string[];
+  readonly windowBounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+}
+
 export interface Layout {
   readonly studioLayout: 1;
   readonly campaignId: string;
@@ -164,7 +172,7 @@ export type StudioError =
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
   | { readonly kind: "already-open"; readonly path: string };
 
-/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls, S5 `writeLayout`, S8 `saveAs`, S9 `writeRecovery` and `nextRecovery`; later slices add the rest. */
+/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls, S5 `writeLayout`, S8 `saveAs`, S9 `writeRecovery` and `nextRecovery`, S10 `reloadFromDisk`, `restartChecks`, `onExternalChange` and `onOpenPath`; later slices add the rest. */
 export interface StudioApi {
   openDialog(): Promise<Result<OpenedCampaign | null, StudioError>>;
   openPath(path: string): Promise<Result<OpenedCampaign, StudioError>>;
@@ -188,4 +196,12 @@ export interface StudioApi {
    */
   nextRecovery(answer?: RecoveryAnswer): Promise<Result<RecoveryEntry | null, StudioError>>;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+  /** Opens the window's file again as it is on disk, dropping its unsaved changes and its history. */
+  reloadFromDisk(): Promise<Result<OpenedCampaign, StudioError>>;
+  /** The window's file changed outside Studio. */
+  onExternalChange(listener: (dirtyOnDisk: true) => void): () => void;
+  /** Not in the contract: a path to open, from File > Open Recent or from a launch that named it. */
+  onOpenPath(listener: (path: string) => void): () => void;
+  /** Not in the contract: starts the engine host again after it stopped, from the window's retry button. */
+  restartChecks(): Promise<void>;
 }

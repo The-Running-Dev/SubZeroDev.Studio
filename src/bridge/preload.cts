@@ -18,12 +18,30 @@ const studio: StudioApi = {
   writeLayout: (layout) => ipcRenderer.invoke("studio:write-layout", layout),
   writeRecovery: (document, campaignPath) => ipcRenderer.invoke("studio:write-recovery", document, campaignPath),
   nextRecovery: (answer) => ipcRenderer.invoke("studio:next-recovery", answer),
+  reloadFromDisk: () => ipcRenderer.invoke("studio:reload-from-disk"),
+  restartChecks: () => ipcRenderer.invoke("studio:restart-checks"),
+  // Each listener gets the message only, never the IPC event, which would hand the window `sender`.
   onMenuCommand: (listener) => {
-    // The listener gets the command only, never the IPC event, which would hand the window `sender`.
     const forward = (_event: unknown, command: MenuCommand) => listener(command);
     ipcRenderer.on("studio:menu-command", forward);
     return () => {
       ipcRenderer.removeListener("studio:menu-command", forward);
+    };
+  },
+  onExternalChange: (listener) => {
+    const forward = () => listener(true);
+    ipcRenderer.on("studio:external-change", forward);
+    return () => {
+      ipcRenderer.removeListener("studio:external-change", forward);
+    };
+  },
+  onOpenPath: (listener) => {
+    const forward = (_event: unknown, path: unknown) => {
+      if (typeof path === "string") listener(path);
+    };
+    ipcRenderer.on("studio:open-path-event", forward);
+    return () => {
+      ipcRenderer.removeListener("studio:open-path-event", forward);
     };
   },
 };

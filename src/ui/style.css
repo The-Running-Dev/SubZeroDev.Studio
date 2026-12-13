@@ -17,7 +17,8 @@ main {
   padding: 12px;
 }
 
-#recovery {
+#recovery,
+.banner {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -27,7 +28,9 @@ main {
   border-radius: 4px;
 }
 
-#recovery[hidden] {
+#recovery[hidden],
+.banner[hidden],
+.banner button[hidden] {
   display: none;
 }
 

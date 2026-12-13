@@ -172,13 +172,34 @@ async function quit(app: ElectronApplication): Promise<void> {
   await exited;
 }
 
-/** Ends Studio the way a crash does: no close, no quit, no unload. */
+/**
+ * Ends Studio the way a crash does: no close, no quit, no unload. On Windows the process Playwright
+ * started is not Electron's main process, and killing it alone leaves Studio running, so the main
+ * process is killed by its own pid.
+ */
 async function kill(app: ElectronApplication): Promise<void> {
-  const process = app.process();
-  if (process.exitCode !== null) return;
-  const exited = new Promise<void>((resolve) => process.once("exit", () => resolve()));
-  process.kill("SIGKILL");
+  const child = app.process();
+  if (child.exitCode !== null) return;
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  const main = await app.evaluate(() => process.pid).catch(() => null);
+  if (main !== null && main !== child.pid) {
+    process.kill(main, "SIGKILL");
+    await waitUntilGone(main);
+  }
+  child.kill("SIGKILL");
   await exited;
+}
+
+async function waitUntilGone(pid: number): Promise<void> {
+  for (let tries = 0; tries < 100; tries++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`Process ${pid} is still running`);
 }
 
 /** The recovery copies in the folder; none when it does not exist. */

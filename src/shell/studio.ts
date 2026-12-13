@@ -1,12 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
-import { startEngineHost, type EngineHost } from "../engine-host/client.js";
+import { app, BrowserWindow, dialog, ipcMain, Menu, webContents, type BaseWindow } from "electron";
+import { startEngineHost } from "../engine-host/client.js";
 import { CHANNELS, EVENTS } from "../bridge/channels.js";
 import { asLayout, writeLayout } from "../files/layout.js";
 import { recoveryFiles } from "../files/recovery.js";
-import { saveCampaignFile } from "../files/save.js";
+import { samePath } from "../files/paths.js";
+import { readDigest, saveCampaignFile } from "../files/save.js";
+import { settingsFiles } from "../files/settings.js";
+import { watchCampaignFile } from "../files/watch.js";
 import type {
   ActionParams,
   CheckResult,
@@ -20,10 +23,14 @@ import type {
   StudioError,
 } from "../shared/contract.js";
 import { discardPrompt, unsavedName } from "./close.js";
+import { restartingEngineHost, type RestartingEngineHost } from "./engine.js";
+import { pathFromArgs } from "./launch.js";
 import { menuTemplate } from "./menu.js";
 import { openCampaign } from "./open.js";
+import { OutsideChanges } from "./outside.js";
 import { asStudioResult, PlaytestGate } from "./playtests.js";
 import { WindowRecovery } from "./recovery.js";
+import { RecentFiles } from "./recent.js";
 import { WindowFiles } from "./saves.js";
 
 export interface StudioOptions {
@@ -33,17 +40,19 @@ export interface StudioOptions {
   readonly chooseSavePath?: (window: BrowserWindow, suggestedName: string) => Promise<string | null>;
   /** Where recovery copies go; user-data `recovery/` by default. */
   readonly recoveryFolder?: string;
+  /** The campaign the launch named on its command line, opened once the window has loaded. */
+  readonly initialPath?: string | null;
 }
 
 export interface Studio {
-  readonly engineHost: EngineHost;
+  readonly engineHost: RestartingEngineHost;
   readonly window: BrowserWindow;
 }
 
 /** Starts the engine host, answers the bridge, and opens the first window. */
 export async function startStudio(options: StudioOptions = {}): Promise<Studio> {
   await app.whenReady();
-  const engineHost = startEngineHost();
+  const engineHost = restartingEngineHost((onExit) => startEngineHost(onExit), () => performance.now());
   const chooseFile = options.chooseFile ?? chooseWithDialog;
   const chooseSavePath = options.chooseSavePath ?? chooseSaveWithDialog;
 
@@ -54,13 +63,56 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     () => `unsaved-${randomBytes(8).toString("hex")}`,
   );
 
-  const open = async (windowId: number, path: string): Promise<Result<OpenedCampaign, StudioError>> => {
+  const outside = new OutsideChanges({
+    watch: (path, onChange) => watchCampaignFile(path, onChange),
+    readDigest,
+    files: { digestOf: (windowId) => files.digestOf(windowId), settled: (windowId) => files.settled(windowId) },
+    notify: (windowId) => webContents.fromId(windowId)?.send(EVENTS.externalChange, true),
+  });
+
+  /** The window a menu item acts on: the one it was chosen in, else the focused one. */
+  const targetOf = (chosenIn: BaseWindow | undefined): BrowserWindow | null => (chosenIn instanceof BrowserWindow ? chosenIn : BrowserWindow.getFocusedWindow());
+  const showMenu = (recentPaths: readonly string[]): void => {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate(
+        menuTemplate((command, chosenIn) => targetOf(chosenIn)?.webContents.send(EVENTS.menuCommand, command), process.platform, {
+          paths: recentPaths,
+          // The window opens it, as it opens any path, so an open waits for its save in progress.
+          open: (path, chosenIn) => targetOf(chosenIn)?.webContents.send(EVENTS.openPath, path),
+        }),
+      ),
+    );
+  };
+  const recent = new RecentFiles(settingsFiles(join(app.getPath("userData"), "settings.json")), showMenu);
+  showMenu([]);
+  void recent.load();
+
+  /**
+   * Opens `path` in the window. The file the window already has is not opened again (invariant 14):
+   * the window is focused and told it is `already-open`, unless it asked to reload it from disk.
+   */
+  const open = async (windowId: number, path: string, reload = false): Promise<Result<OpenedCampaign, StudioError>> => {
+    const held = files.pathOf(windowId);
+    if (!reload && held !== null && samePath(held, path)) {
+      const contents = webContents.fromId(windowId);
+      const window = contents === undefined ? null : BrowserWindow.fromWebContents(contents);
+      if (window?.isMinimized()) window.restore();
+      window?.focus();
+      return { ok: false, error: { kind: "already-open", path: held } };
+    }
     const opened = await openCampaign(path, (document) => gate.check(windowId, 0, document, path));
     if (opened.ok) {
       files.opened(windowId, opened.value.path, opened.value.digest);
+      outside.follow(windowId, opened.value.path);
+      void recent.add(opened.value.path);
       // A playtest belongs to the campaign it started from; another campaign ends it.
       await gate.stop(windowId);
+      return opened;
     }
+    // A recent file that is gone leaves the list.
+    if (opened.error.kind === "file" && opened.error.error.kind === "not-found") void recent.remove(path);
+    // A stopped host checks nothing, so the campaign was not refused: the checks were not run.
+    if (opened.error.kind === "not-a-campaign" && !engineHost.running) return { ok: false, error: { kind: "playtest", error: { kind: "host-unavailable" } } };
     return opened;
   };
 
@@ -97,13 +149,28 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
       console.error(error);
     }
     const saved = await files.saveAs(event.sender.id, path, document as OpenedCampaign["document"], typeof revision === "number" ? revision : 0);
-    if (saved.ok && saved.value !== null) await recovery.saved(event.sender.id);
+    if (saved.ok && saved.value !== null) {
+      outside.follow(event.sender.id, saved.value.path);
+      void recent.add(saved.value.path);
+      await recovery.saved(event.sender.id);
+    }
     return saved;
+  });
+  ipcMain.handle(CHANNELS.reloadFromDisk, async (event): Promise<Result<OpenedCampaign, StudioError>> => {
+    const path = files.pathOf(event.sender.id);
+    if (path === null) return notFound("");
+    const opened = await open(event.sender.id, path, true);
+    // The window holds the file as it is on disk now; its unsaved changes are gone, and so are their copies.
+    if (opened.ok) await recovery.saved(event.sender.id);
+    return opened;
   });
   ipcMain.handle(CHANNELS.check, async (event, document: unknown, revision: unknown): Promise<Result<CheckResult, StudioError>> => {
     const result = await gate.check(event.sender.id, typeof revision === "number" ? revision : 0, document);
+    // A host that died twice in a minute answers every check as lost; the window says checks are not running instead.
+    if (!engineHost.running) return { ok: false, error: { kind: "playtest", error: { kind: "host-unavailable" } } };
     return { ok: true, value: result };
   });
+  ipcMain.handle(CHANNELS.restartChecks, () => engineHost.restart());
   ipcMain.handle(CHANNELS.startPlaytest, (event, document: unknown, revision: unknown, seed: unknown): Promise<Result<PlaytestView, StudioError>> =>
     gate.start(
       event.sender.id,
@@ -141,17 +208,18 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     });
   });
 
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate(
-      menuTemplate((command, chosenIn) => {
-        const target = chosenIn instanceof BrowserWindow ? chosenIn : BrowserWindow.getFocusedWindow();
-        target?.webContents.send(EVENTS.menuCommand, command);
-      }, process.platform),
-    ),
-  );
-
   const window = createWindow();
   const windowId = window.webContents.id;
+  // A second launch hands its campaign to this one and exits (`index.ts` holds the lock).
+  app.on("second-instance", (_event, argv, workingDirectory) => {
+    if (window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.focus();
+    const path = pathFromArgs(argv, workingDirectory);
+    if (path !== null) window.webContents.send(EVENTS.openPath, path);
+  });
+  const initialPath = options.initialPath ?? null;
+  if (initialPath !== null) window.webContents.once("did-finish-load", () => window.webContents.send(EVENTS.openPath, initialPath));
   // A dirty window's `beforeunload` holds the close; the author chooses whether its changes go.
   window.webContents.on("will-prevent-unload", (event) => {
     const choice = dialog.showMessageBoxSync(window, { ...discardPrompt(unsavedName(window.getTitle())), buttons: ["Discard", "Cancel"] });
@@ -159,6 +227,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   });
   window.on("closed", () => {
     files.closed(windowId);
+    outside.closed(windowId);
     void gate.closed(windowId);
     // A window closes clean or discarded: either way its recovery copies go.
     closing = recovery.closed(windowId).catch((error: unknown) => console.error(error));
