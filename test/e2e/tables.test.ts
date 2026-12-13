@@ -1,0 +1,170 @@
+// S12.4 and S12.5: a Playwright script starts the built application under Electron and edits the simulation
+// fixture's rows in the forms the schema generates. The native file dialogs are the one thing replaced. Needs a
+// build: `npm test` builds first.
+import { copyFileSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { buildValidatedContentRegistry, digestPortableCampaign, fromPortable, type PortableCampaign } from "@the-running-dev/game-engine";
+import { checkDocument, ENGINE_KINDS } from "../../src/engine-host/check.ts";
+import { loadCampaignSchema } from "../../src/engine-host/schema.ts";
+import { simulationFixture } from "../fixtures.ts";
+import { writeFiles } from "../support.ts";
+
+const electron = createRequire(import.meta.url)("electron") as string;
+// No trailing separator: on Windows one would escape the quote that ends the argument.
+const root = dirname(fileURLToPath(new URL("../../package.json", import.meta.url)));
+
+const COMFORT = '#row-form [data-field="comfort"]';
+const NAME = '#row-form [data-field="nameKey"]';
+
+describe("a simulation's tables in the window (S12.4, S12.5)", () => {
+  it("lists the tables and rows, edits plain fields one undo step at a time, and the saved file plays", { timeout: 240_000 }, async () => {
+    const fixture = simulationFixture();
+    const folder = writeFiles({ "sim.campaign.json": JSON.stringify(fixture, null, 2) });
+    const path = join(folder, "sim.campaign.json");
+    const app = await launch();
+    try {
+      const window = await open(app, path);
+      // S12.1 in the window: every table, with its row count, and the first with rows chosen.
+      expect(await window.locator("#table-list option").count()).toBe(21);
+      expect(await window.textContent('#table-list option[value="housing"]')).toBe("housing (1)");
+
+      // S12.4: saved with no edit, the file keeps its digest.
+      await dialogs(app, path);
+      await choose(app, "save");
+      await window.waitForTimeout(500);
+      expect(digestPortableCampaign(JSON.parse(readFileSync(path, "utf8")) as PortableCampaign)).toBe(digestPortableCampaign(fixture));
+
+      // The housing row's form: plain fields editable, nested ones read-only.
+      await window.selectOption("#table-list", "housing");
+      await window.waitForSelector('#tables[data-table="housing"][data-row="housing-free"]');
+      expect(await window.inputValue(COMFORT)).toBe("50");
+      expect(await window.getAttribute('#row-form [data-field="tags"]', "readonly")).not.toBeNull();
+      const revision = Number(await window.getAttribute("body", "data-revision"));
+
+      // S12.5: one field, one undo step.
+      await window.fill(COMFORT, "75");
+      await window.dispatchEvent(COMFORT, "change");
+      await window.waitForFunction((at) => document.body.dataset["revision"] === at, String(revision + 1));
+      expect(await window.title()).toMatch(/^●/);
+      await choose(app, "undo");
+      await window.waitForFunction((at) => document.body.dataset["revision"] === at, String(revision));
+      expect(await window.inputValue(COMFORT)).toBe("50");
+      await choose(app, "redo");
+      await window.waitForFunction(() => (document.querySelector('#row-form [data-field="comfort"]') as HTMLInputElement).value === "75");
+
+      // Typing a row's id keeps the form, and the author's place in it.
+      await window.click('#row-form [data-field="id"]');
+      await window.keyboard.press("End");
+      await window.keyboard.type("-");
+      await window.waitForSelector('#tables[data-row="housing-free-"]');
+      expect(await window.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset["field"])).toBe("id");
+      await window.keyboard.type("b");
+      await window.waitForSelector('#tables[data-row="housing-free-b"]');
+      expect(await window.inputValue('#row-form [data-field="id"]')).toBe("housing-free-b");
+      await choose(app, "undo");
+      await choose(app, "undo");
+      await window.waitForSelector('#tables[data-row="housing-free"]');
+
+      // S12.3: a localized key's field edits its text.
+      await window.fill(NAME, "Shared Flat");
+      await window.waitForFunction(() => document.getElementById("status")?.dataset["state"] === "opened", undefined, { timeout: 60_000 });
+
+      // S12.3: an enum offers exactly the schema's values.
+      await window.selectOption("#table-list", "scenarios");
+      await window.waitForSelector('#tables[data-table="scenarios"][data-row="scenario-short"]');
+      expect(await window.locator('#row-form [data-field="mode"] option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value))).toEqual([
+        "classic",
+        "open_life",
+        "challenge",
+      ]);
+
+      // Saved, and reopened from a copy of what was saved.
+      await dialogs(app, path);
+      await choose(app, "save");
+      await window.waitForFunction(() => !document.title.startsWith("●"));
+      const copy = join(folder, "copy.campaign.json");
+      copyFileSync(path, copy);
+      await dialogs(app, copy);
+      await window.click("#open");
+      await window.waitForFunction(() => document.title.startsWith("copy.campaign.json"));
+      await window.selectOption("#table-list", "housing");
+      await window.waitForSelector('#tables[data-table="housing"][data-row="housing-free"]');
+      expect(await window.inputValue(COMFORT)).toBe("75");
+      expect(await window.inputValue(NAME)).toBe("Shared Flat");
+
+      // A playtest of it starts.
+      await window.waitForFunction(() => document.getElementById("status")?.dataset["state"] === "opened", undefined, { timeout: 60_000 });
+      expect(await window.locator('#findings li[data-severity="error"]').count()).toBe(0);
+      expect(await play(window)).not.toBe("");
+    } finally {
+      await app.close();
+    }
+
+    // The saved file, under Node, without Studio: only the two fields changed.
+    const file = JSON.parse(readFileSync(path, "utf8")) as PortableCampaign;
+    expect(checkDocument(loadCampaignSchema(), 0, file).findings.filter((finding) => finding.severity === "error")).toEqual([]);
+    expect(buildValidatedContentRegistry([fromPortable(file).built], ENGINE_KINDS).errors).toEqual([]);
+    const housing = (file.campaign.content as unknown as { housing: Record<string, unknown>[] }).housing[0] ?? {};
+    const before = (fixture.campaign.content as unknown as { housing: Record<string, unknown>[] }).housing[0] ?? {};
+    expect(housing).toEqual({ ...before, comfort: 75 });
+    expect(file.strings[before["nameKey"] as string]).toBe("Shared Flat");
+    expect({ ...file, campaign: null, strings: null }).toEqual({ ...fixture, campaign: null, strings: null });
+  });
+});
+
+async function launch(): Promise<ElectronApplication> {
+  const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+  delete env["ELECTRON_RUN_AS_NODE"];
+  // A user-data folder of its own, so the test writes no recovery copy into the author's.
+  return _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${writeFiles({})}`], env, timeout: 60_000 });
+}
+
+/** Opens `path` through the Open button, and waits for its tables and its check. */
+async function open(app: ElectronApplication, path: string): Promise<Page> {
+  const window = await app.firstWindow();
+  await window.waitForLoadState("domcontentloaded");
+  await dialogs(app, path);
+  await window.click("#open");
+  await window.waitForSelector("#tables:not([hidden])", { timeout: 60_000 });
+  await window.waitForFunction(() => document.getElementById("status")?.dataset["state"] === "opened", undefined, { timeout: 60_000 });
+  return window;
+}
+
+/** Starts a playtest of the current revision and returns its first text. */
+async function play(window: Page): Promise<string> {
+  await window.waitForFunction(() => !(document.getElementById("playtest-start") as HTMLButtonElement).disabled, undefined, { timeout: 60_000 });
+  const revision = await window.getAttribute("body", "data-revision");
+  await window.click("#playtest-start");
+  await window.waitForFunction(
+    (at) => {
+      const pane = document.getElementById("playtest");
+      return pane?.dataset["state"] === "active" && pane.dataset["revision"] === at;
+    },
+    revision,
+    { timeout: 60_000 },
+  );
+  return (await window.textContent("#playtest-text")) ?? "";
+}
+
+/** Chooses a File, Edit or Playtest menu item, in the window, the way a click on the menu does. */
+async function choose(app: ElectronApplication, command: string): Promise<void> {
+  await app.evaluate(({ BrowserWindow, Menu }, id) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    const item = Menu.getApplicationMenu()?.getMenuItemById(id);
+    if (window === undefined || item === null || item === undefined) throw new Error(`No menu item ${id}`);
+    item.click(undefined, window, window.webContents);
+  }, command);
+}
+
+/** What the open and save dialogs answer, and Discard for the close prompt a window with unsaved changes shows. */
+async function dialogs(app: ElectronApplication, path: string): Promise<void> {
+  await app.evaluate(({ dialog }, chosen) => {
+    dialog.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath: chosen })) as typeof dialog.showSaveDialog;
+    dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [chosen] })) as typeof dialog.showOpenDialog;
+    dialog.showMessageBoxSync = (() => 0) as unknown as typeof dialog.showMessageBoxSync;
+  }, path);
+}

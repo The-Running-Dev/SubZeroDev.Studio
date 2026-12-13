@@ -266,7 +266,7 @@ maps or scenarios, changing a scenario's map or `startScenarioId` (S14); forms f
 actions; map backgrounds or images. Everything out of scope round-trips unchanged (S11.5).
 
 ## S12 — Edit a simulation's tables
-Status: todo
+Status: done
 Delivers: An author opens a simulation campaign, sees its definition tables and the rows in each, edits a row's
           plain fields (text, numbers, switches and choices) in a form generated from the schema, saves, and plays it.
 Touches: `document` (`tables`), `ui` (the table and row lists, the schema-generated form for plain fields)

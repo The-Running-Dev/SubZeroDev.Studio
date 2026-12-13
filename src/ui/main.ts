@@ -59,6 +59,8 @@ import { buildReport, canStartPlaytest, initialValue, isStale, resolveKey } from
 import { layoutGraph, layoutToSave, placedFrom, type Point } from "./graph-layout.js";
 import { createRecoveryScheduler, RECOVERY_WARNING, recoveryName } from "./recovery.js";
 import { windowTitle } from "./title.js";
+import campaignSchema from "./campaign-schema.js";
+import { createTableView } from "./table-view.js";
 
 declare global {
   interface Window {
@@ -108,6 +110,16 @@ const mapShared = element<HTMLDivElement>("map-shared");
 const mapSharedMessage = element<HTMLSpanElement>("map-shared-message");
 const mapDetails = element<HTMLDivElement>("map-details");
 const mapCanvas = createMapCanvas(document.getElementById("map-canvas") as unknown as SVGSVGElement, { cell: (cell) => mapCell(cell) });
+const tableView = createTableView(
+  {
+    section: element<HTMLElement>("tables"),
+    tableList: element<HTMLSelectElement>("table-list"),
+    rowList: element<HTMLSelectElement>("row-list"),
+    form: element<HTMLElement>("row-form"),
+  },
+  campaignSchema,
+  { plain: (make) => structural((open) => ({ edit: make(open.document) })), text: (at, text) => edited(at, text) },
+);
 const canvas = createCanvas(document.getElementById("graph-canvas") as unknown as SVGSVGElement, {
   select: (nodeId) => select(nodeId, true),
   moved: (nodeId, at) => {
@@ -368,6 +380,7 @@ function render(opened: Result<OpenedCampaign, StudioError>): void {
   placed = placedFrom(opened.value.layout);
   selected = null;
   resetMap(campaign);
+  tableView.reset();
   // The shell stopped the window's playtest when it opened this file.
   endPlaytest("");
   buildEditor(campaign);
@@ -397,6 +410,7 @@ function startNewStory(id: string, title: string): void {
   placed = new Map();
   selected = null;
   resetMap(campaign);
+  tableView.reset();
   hideOutside();
   endPlaytest("");
   void window.studio.stopPlaytest();
@@ -463,6 +477,7 @@ function changed(next: OpenCampaign): void {
     renderGraph();
   }
   renderMap();
+  tableView.render(next);
   status.dataset.state = "checking";
   status.textContent = `${next.path ?? "New campaign"}: checking…`;
   updateTitle();
@@ -793,6 +808,7 @@ function buildEditor(open: OpenCampaign): void {
   editor.replaceChildren(...sections);
   renderGraph();
   renderMap();
+  tableView.render(open);
   updateTitle();
 }
 

@@ -115,6 +115,13 @@ export interface GraphProjection {
   readonly edges: readonly GraphEdge[];
 }
 
+/** One simulation definition table. `rowIds[i]` is the id of the row at `${at}/${i}`, or "" when that row has no string id. */
+export interface TableProjection {
+  readonly tableId: string;
+  readonly at: string;
+  readonly rowIds: readonly string[];
+}
+
 export interface Cell { readonly x: number; readonly y: number }
 export type Rotation = 0 | 90 | 180 | 270;
 export type PlacementLayer = "building" | "scenery";
