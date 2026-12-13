@@ -1,11 +1,31 @@
 import { graphs, includeTargets, LAYOUT_WARNING } from "../document/graph.js";
 import { applyEdit, markSaved, newStoryGraphCampaign, openCampaign, redo, setText, undo } from "../document/index.js";
 import { addChoice, addEnding, addScene, newEndingId, newSceneId, removeChoice, removeScene, setGoto } from "../document/story.js";
+import {
+  addEdge,
+  addZone,
+  maps,
+  moveItem,
+  paintTerrain,
+  placeItem,
+  removeEdge,
+  removeItem,
+  removeZone,
+  setEdge,
+  setItemOpen,
+  setTopology,
+  setZone,
+  toggleExit,
+  toggleSpawn,
+} from "../document/world.js";
 import type {
+  ActionParams,
+  Cell,
   CheckResult,
   Edit,
   Finding,
   GraphProjection,
+  MapProjection,
   MenuCommand,
   OpenCampaign,
   OpenedCampaign,
@@ -14,10 +34,24 @@ import type {
   RecoveryAnswer,
   RecoveryEntry,
   Result,
+  Rotation,
   StudioApi,
   StudioError,
 } from "../shared/contract.js";
 import { createCanvas } from "./canvas.js";
+import { createMapCanvas } from "./map-canvas.js";
+import {
+  definitionIds,
+  findingCell,
+  initialView,
+  newZoneId,
+  otherScenarios,
+  placementsAt,
+  sameView,
+  toggledCells,
+  viewLabel,
+  zonesAt,
+} from "./map-view.js";
 import { createCheckScheduler } from "./checks.js";
 import { nodeKind, storyTextFields, textAt } from "./fields.js";
 import { countBySeverity, describeStudioError, storyNodeOf } from "./findings.js";
@@ -59,6 +93,21 @@ const outsideMessage = element<HTMLSpanElement>("outside-message");
 const overwriteButton = element<HTMLButtonElement>("outside-overwrite");
 const reloadButton = element<HTMLButtonElement>("outside-reload");
 const engineStopped = element<HTMLDivElement>("engine-stopped");
+const tickControls = element<HTMLDivElement>("playtest-tick");
+const advanceButton = element<HTMLButtonElement>("playtest-advance");
+const mapSection = element<HTMLElement>("map");
+const mapViewSelect = element<HTMLSelectElement>("map-view");
+const mapTool = element<HTMLSelectElement>("map-tool");
+const mapDefinition = element<HTMLSelectElement>("map-definition");
+const mapDefinitionLabel = element<HTMLLabelElement>("map-definition-label");
+const mapRotation = element<HTMLSelectElement>("map-rotation");
+const mapOpen = element<HTMLInputElement>("map-open");
+const mapTopology = element<HTMLButtonElement>("map-topology");
+const mapNote = element<HTMLParagraphElement>("map-note");
+const mapShared = element<HTMLDivElement>("map-shared");
+const mapSharedMessage = element<HTMLSpanElement>("map-shared-message");
+const mapDetails = element<HTMLDivElement>("map-details");
+const mapCanvas = createMapCanvas(document.getElementById("map-canvas") as unknown as SVGSVGElement, { cell: (cell) => mapCell(cell) });
 const canvas = createCanvas(document.getElementById("graph-canvas") as unknown as SVGSVGElement, {
   select: (nodeId) => select(nodeId, true),
   moved: (nodeId, at) => {
@@ -88,11 +137,28 @@ let recoveryWarning: Finding | null = null;
 let restoreWarning: Finding | null = null;
 /** The recovery copy the window offers to restore, while it offers one. */
 let offered: RecoveryEntry | null = null;
+/**
+ * The map view the window shows, by scenario (or by map, for a map no scenario uses). Per window and never
+ * persisted; choosing another is not an edit (invariant 19).
+ */
+let mapView: MapProjection | null = null;
+/** The cell the map editor's Select tool picked, whose placements, zones and edges the details list. */
+let mapSelected: Cell | null = null;
+/** The first cell of an edge being drawn. */
+let edgeFrom: Cell | null = null;
+/** The placement the Move tool picked up, by pointer. */
+let moving: string | null = null;
+/** A change to a shared map, held until the author has seen which other scenarios it reaches. */
+let heldMapEdit: ((open: OpenCampaign) => { readonly edit: Edit; readonly then?: () => void }) | null = null;
+/** What the details pane was built from; it is rebuilt only when this changes, so a field keeps its focus while typing. */
+let detailsShape = "";
+/** The details pane's text fields, by the pointer of the key each edits. */
+const mapFields = new Map<string, HTMLInputElement>();
 /** Changes asked for while a save is in flight. They run once it returns, so the revision a save wrote is still current when it is marked saved. */
 const afterSave: (() => void)[] = [];
 
 /** The running playtest, with the strings of the revision it started from, which label its actions. */
-let playtest: { readonly view: PlaytestView; readonly strings: Readonly<Record<string, string>> } | null = null;
+let playtest: { readonly view: PlaytestView; readonly strings: Readonly<Record<string, string>>; readonly world: boolean } | null = null;
 /** A playtest call is in flight. The pane takes one at a time. */
 let playing = false;
 /** Moves on whenever the pane's playtest is replaced or ended, so a reply for an earlier one is dropped. */
@@ -121,6 +187,32 @@ newForm.addEventListener("submit", (event) => {
   startNewStory(newId.value, newTitle.value);
 });
 element<HTMLButtonElement>("new-story-cancel").addEventListener("click", () => (newForm.hidden = true));
+// A world's other actions take parameters the pane does not ask for yet; this one it fills in.
+advanceButton.addEventListener("click", () => void act("advance_ticks", { ticks: 1 }));
+mapViewSelect.addEventListener("change", () => {
+  const views = campaign === null ? [] : maps(campaign.document);
+  showMapView(views[Number(mapViewSelect.value)] ?? null);
+});
+mapTool.addEventListener("change", () => {
+  edgeFrom = null;
+  moving = null;
+  renderMap();
+});
+mapTopology.addEventListener("click", () => {
+  const view = mapView;
+  if (view === null || missingMap(view)) return;
+  mapEdit((open) => ({ edit: setTopology(open.document, view.mapId, view.topology === "explicit" ? "orthogonal_grid" : "explicit") }));
+});
+element<HTMLButtonElement>("map-shared-apply").addEventListener("click", () => {
+  const make = heldMapEdit;
+  heldMapEdit = null;
+  mapShared.hidden = true;
+  if (make !== null) structural(make);
+});
+element<HTMLButtonElement>("map-shared-cancel").addEventListener("click", () => {
+  heldMapEdit = null;
+  mapShared.hidden = true;
+});
 startButton.addEventListener("click", () => void startPlaytest());
 stopButton.addEventListener("click", () => void stopPlaytest());
 addSceneButton.addEventListener("click", () =>
@@ -272,6 +364,7 @@ function render(opened: Result<OpenedCampaign, StudioError>): void {
   currentFindings = findings.findings.filter((finding) => finding !== layoutWarning);
   placed = placedFrom(opened.value.layout);
   selected = null;
+  resetMap(campaign);
   // The shell stopped the window's playtest when it opened this file.
   endPlaytest("");
   buildEditor(campaign);
@@ -300,6 +393,7 @@ function startNewStory(id: string, title: string): void {
   restoreWarning = null;
   placed = new Map();
   selected = null;
+  resetMap(campaign);
   hideOutside();
   endPlaytest("");
   void window.studio.stopPlaytest();
@@ -356,6 +450,7 @@ function changed(next: OpenCampaign): void {
     }
     renderGraph();
   }
+  renderMap();
   status.dataset.state = "checking";
   status.textContent = `${next.path ?? "New campaign"}: checking…`;
   updateTitle();
@@ -685,6 +780,7 @@ function buildEditor(open: OpenCampaign): void {
   });
   editor.replaceChildren(...sections);
   renderGraph();
+  renderMap();
   updateTitle();
 }
 
@@ -733,13 +829,13 @@ async function startPlaytest(): Promise<void> {
   const { document: started, revision } = campaign;
   await playtestCall(() => window.studio.startPlaytest(started, revision), (view) => {
     playtestStart++;
-    playtest = { view, strings: started.strings };
+    playtest = { view, strings: started.strings, world: started.campaign.kindId === "world-graph" };
   });
 }
 
-async function act(actionId: string): Promise<void> {
+async function act(actionId: string, params?: ActionParams): Promise<void> {
   if (playing || playtest === null) return;
-  await playtestCall(() => window.studio.playtestAct(actionId), (view) => {
+  await playtestCall(() => window.studio.playtestAct(actionId, params), (view) => {
     if (playtest !== null) playtest = { ...playtest, view };
   });
 }
@@ -805,9 +901,12 @@ function renderPlaytest(): void {
     playActions.replaceChildren();
     resultForm.replaceChildren();
     resultForm.hidden = true;
+    tickControls.hidden = true;
     playStatus.textContent = playtestMessage;
     return;
   }
+  tickControls.hidden = !playtest.world;
+  advanceButton.disabled = playing || playtest.view.scene.status !== "active";
   const { view, strings } = playtest;
   const stale = isStale(view, campaign);
   pane.dataset.state = view.scene.status;
@@ -894,8 +993,316 @@ function readResultForm(pending: PendingResult): Record<string, string | boolean
   return inputs;
 }
 
+/** The window opens a campaign on its start scenario's map view, with nothing picked up. */
+function resetMap(open: OpenCampaign): void {
+  const views = maps(open.document);
+  mapView = views[initialView(views, open.document)] ?? null;
+  mapSelected = null;
+  edgeFrom = null;
+  moving = null;
+  heldMapEdit = null;
+  mapShared.hidden = true;
+  detailsShape = "";
+}
+
+function currentMapIndex(): number {
+  return campaign === null ? 0 : sameView(maps(campaign.document), mapView);
+}
+
+/** Shows another map view. Nothing in the document changes (invariant 19). */
+function showMapView(view: MapProjection | null): void {
+  mapView = view;
+  mapSelected = null;
+  edgeFrom = null;
+  moving = null;
+  heldMapEdit = null;
+  mapShared.hidden = true;
+  renderMap();
+}
+
+/** Opens the map view that shows `pointer`, the current one if it does, with its cell selected. */
+function revealInMap(pointer: string): void {
+  if (campaign === null) return;
+  const views = maps(campaign.document);
+  const found = findingCell(views, pointer, currentMapIndex());
+  if (found === null) return;
+  showMapView(views[found.view] ?? null);
+  mapTool.value = "select";
+  mapSelected = found.cell;
+  renderMap();
+  mapSection.scrollIntoView({ block: "nearest" });
+}
+
+function missingMap(view: MapProjection): boolean {
+  return view.scenarioAt !== null && view.at === `${view.scenarioAt}/mapId`;
+}
+
+/**
+ * A change to the map itself. On a map other scenarios share it is held, and the author is told which
+ * scenarios it reaches, until they apply it. Placements belong to one scenario and never wait.
+ */
+function mapEdit(make: (open: OpenCampaign) => { readonly edit: Edit; readonly then?: () => void }): void {
+  const others = mapView === null ? [] : otherScenarios(mapView);
+  if (others.length === 0) {
+    structural(make);
+    return;
+  }
+  heldMapEdit = make;
+  mapSharedMessage.textContent = `This changes map ${mapView?.mapId ?? ""}, which ${others.join(", ")} also ${others.length === 1 ? "uses" : "use"}.`;
+  mapShared.dataset.scenarios = others.join(" ");
+  mapShared.hidden = false;
+}
+
+/** A click on a cell: what it does is the current tool's. */
+function mapCell(cell: Cell): void {
+  const view = mapView;
+  if (campaign === null || view === null || missingMap(view)) return;
+  const rotation = Number(mapRotation.value) as Rotation;
+  const definition = mapDefinition.value;
+  const scenarioId = view.scenarioId;
+  switch (mapTool.value) {
+    case "select":
+      mapSelected = cell;
+      renderMap();
+      return;
+    case "building":
+    case "scenery": {
+      const layer = mapTool.value;
+      if (scenarioId === null || definition === "") return;
+      structural((open) => ({ edit: placeItem(open.document, scenarioId, layer, definition, cell, rotation, mapOpen.checked) }));
+      return;
+    }
+    case "move": {
+      if (moving === null) {
+        moving = placementsAt(view, cell)[0]?.at ?? null;
+        renderMap();
+        return;
+      }
+      const at = moving;
+      const placement = view.placements.find((entry) => entry.at === at);
+      moving = null;
+      if (placement === undefined) {
+        renderMap();
+        return;
+      }
+      structural((open) => ({ edit: moveItem(open.document, at, cell, placement.rotation) }));
+      return;
+    }
+    case "terrain":
+      if (definition !== "") mapEdit((open) => ({ edit: paintTerrain(open.document, view.mapId, [cell], definition) }));
+      return;
+    case "spawn":
+      mapEdit((open) => ({ edit: toggleSpawn(open.document, view.mapId, cell) }));
+      return;
+    case "exit":
+      mapEdit((open) => ({ edit: toggleExit(open.document, view.mapId, cell) }));
+      return;
+    case "zone": {
+      const zone = view.zones.find((entry) => entry.at === definition);
+      if (zone !== undefined) {
+        mapEdit((open) => ({ edit: setZone(open.document, zone.at, { cells: toggledCells(zone, cell) }) }));
+        return;
+      }
+      const zoneId = newZoneId(view);
+      const at = `${view.at}/zones/${view.zones.length}`;
+      mapEdit((open) => ({
+        edit: addZone(open.document, view.mapId, zoneId, zoneId, [cell]),
+        then: () => {
+          mapDefinition.value = at;
+        },
+      }));
+      return;
+    }
+    case "edge": {
+      if (view.topology !== "explicit") return;
+      if (edgeFrom === null) {
+        edgeFrom = cell;
+        renderMap();
+        return;
+      }
+      const from = edgeFrom;
+      edgeFrom = null;
+      mapEdit((open) => ({ edit: addEdge(open.document, view.mapId, from, cell, 1, true) }));
+      renderMap();
+      return;
+    }
+  }
+}
+
+/** Draws the map section from the current revision: the view selector, the tool's choices, the grid and the details. */
+function renderMap(): void {
+  const views = campaign === null ? [] : maps(campaign.document);
+  mapSection.hidden = views.length === 0;
+  if (views.length === 0 || campaign === null) {
+    mapView = null;
+    mapCanvas.render(null, null, null);
+    return;
+  }
+  const index = sameView(views, mapView);
+  const view = views[index] ?? null;
+  mapView = view;
+  mapViewSelect.replaceChildren(...views.map((entry, i) => new Option(viewLabel(entry), String(i))));
+  mapViewSelect.value = String(index);
+  if (view === null) return;
+  mapSection.dataset.scenario = view.scenarioId ?? "";
+  mapSection.dataset.mapId = view.mapId;
+
+  // Studio offers what exists (invariant 20): the choices are the document's own ids.
+  const tool = mapTool.value;
+  const previous = mapDefinition.value;
+  const choices: [string, string][] =
+    tool === "building" || tool === "scenery" || tool === "terrain"
+      ? definitionIds(campaign.document, tool).map((id) => [id, id])
+      : tool === "zone"
+        ? [...view.zones.map((zone): [string, string] => [zone.at, zone.name === "" ? zone.id : `${zone.id}: ${zone.name}`]), ["", "New zone"]]
+        : [];
+  mapDefinition.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
+  if (choices.some(([value]) => value === previous)) mapDefinition.value = previous;
+  mapDefinitionLabel.hidden = choices.length === 0;
+  const placing = (tool === "building" || tool === "scenery") && view.scenarioId !== null;
+  mapRotation.disabled = !placing;
+  mapOpen.disabled = tool !== "building" || view.scenarioId === null;
+  mapTopology.textContent = view.topology === "explicit" ? "Make orthogonal" : "Make explicit";
+  mapTopology.disabled = missingMap(view);
+
+  const notes: string[] = [];
+  if (missingMap(view)) notes.push(`Map ${view.mapId} is not in the campaign.`);
+  const others = otherScenarios(view);
+  if (others.length > 0) notes.push(`Map ${view.mapId} is also used by ${others.join(", ")}.`);
+  if (view.scenarioId === null && (tool === "building" || tool === "scenery" || tool === "move")) notes.push("No scenario uses this map, so nothing stands on it.");
+  if (tool === "edge" && view.topology !== "explicit") notes.push("Edges are drawn on an explicit map only.");
+  if (tool === "edge" && edgeFrom !== null) notes.push(`Edge from (${edgeFrom.x}, ${edgeFrom.y}): choose the cell it goes to.`);
+  if (tool === "move" && moving !== null) notes.push(`Moving ${view.placements.find((entry) => entry.at === moving)?.definitionId ?? ""}: choose its new cell.`);
+  mapNote.textContent = notes.join(" ");
+
+  mapCanvas.render(view, tool === "select" ? mapSelected : null, edgeFrom);
+  renderMapDetails(view);
+}
+
+/** The selected cell's placements, zones and edges, each with the fields that change it. */
+function renderMapDetails(view: MapProjection): void {
+  const cell = mapTool.value === "select" ? mapSelected : null;
+  const placements = cell === null ? [] : placementsAt(view, cell);
+  const zones = cell === null ? [] : zonesAt(view, cell);
+  const edges = cell === null ? [] : view.edges.filter((edge) => edge.from.x === cell.x && edge.from.y === cell.y);
+  const shape = JSON.stringify([
+    view.at,
+    view.scenarioAt,
+    cell,
+    placements,
+    zones.map(({ name: _name, ...zone }) => zone),
+    edges,
+  ]);
+  if (shape === detailsShape) {
+    for (const [at, field] of mapFields) {
+      const text = campaign === null ? "" : textAt(campaign.document, at);
+      if (field.value !== text && document.activeElement !== field) field.value = text;
+    }
+    return;
+  }
+  detailsShape = shape;
+  mapFields.clear();
+  const sets: HTMLElement[] = [];
+  if (cell !== null) {
+    const heading = document.createElement("h3");
+    heading.textContent = `Cell (${cell.x}, ${cell.y}): ${view.terrain[cell.y]?.[cell.x] ?? ""}`;
+    sets.push(heading);
+  }
+  for (const placement of placements) {
+    const set = fieldset(`${placement.layer} ${placement.definitionId}${placement.footprint === null ? " (unknown definition)" : ""}`, placement.at);
+    const rotation = document.createElement("select");
+    for (const value of [0, 90, 180, 270]) rotation.append(new Option(String(value), String(value)));
+    rotation.value = String(placement.rotation);
+    rotation.dataset.field = "rotation";
+    rotation.addEventListener("change", () =>
+      structural((open) => ({ edit: moveItem(open.document, placement.at, placement.cell, Number(rotation.value) as Rotation) })),
+    );
+    set.append(labelled("Rotation", rotation));
+    if (placement.open !== null) {
+      const open = checkbox(placement.open, "open");
+      open.addEventListener("change", () => structural((doc) => ({ edit: setItemOpen(doc.document, placement.at, open.checked) })));
+      set.append(labelled("Opens", open));
+    }
+    set.append(button("Remove", "remove", () => structural((doc) => ({ edit: removeItem(doc.document, placement.at) }))));
+    sets.push(set);
+  }
+  for (const zone of zones) {
+    const set = fieldset(`Zone ${zone.id}`, zone.at);
+    for (const [field, caption] of [["nameKey", "Name"], ["descriptionKey", "Description"]] as const) {
+      const at = `${zone.at}/text/${field}`;
+      const input = document.createElement("input");
+      input.dataset.at = at;
+      input.value = campaign === null ? "" : textAt(campaign.document, at);
+      input.addEventListener("input", () => edited(at, input.value));
+      mapFields.set(at, input);
+      set.append(labelled(caption, input));
+    }
+    const radius = number(zone.serviceRadius, "serviceRadius");
+    radius.addEventListener("change", () => mapEdit((open) => ({ edit: setZone(open.document, zone.at, { serviceRadius: Number(radius.value) }) })));
+    const capacity = number(zone.maxOccupancy, "maxOccupancy");
+    capacity.placeholder = "no limit";
+    capacity.addEventListener("change", () =>
+      mapEdit((open) => ({ edit: setZone(open.document, zone.at, { maxOccupancy: capacity.value === "" ? null : Number(capacity.value) }) })),
+    );
+    set.append(labelled("Service radius", radius), labelled("Capacity", capacity));
+    set.append(button("Remove zone", "remove", () => mapEdit((open) => ({ edit: removeZone(open, zone.at) }))));
+    sets.push(set);
+  }
+  for (const edge of edges) {
+    const set = fieldset(`Edge to (${edge.to.x}, ${edge.to.y})`, edge.at);
+    const cost = number(edge.edgeCost, "edgeCost");
+    cost.addEventListener("change", () => mapEdit((open) => ({ edit: setEdge(open.document, edge.at, { edgeCost: Number(cost.value) }) })));
+    const allowed = checkbox(edge.allowed, "allowed");
+    allowed.addEventListener("change", () => mapEdit((open) => ({ edit: setEdge(open.document, edge.at, { allowed: allowed.checked }) })));
+    set.append(labelled("Cost", cost), labelled("Allowed", allowed));
+    set.append(button("Remove edge", "remove", () => mapEdit((open) => ({ edit: removeEdge(open.document, edge.at) }))));
+    sets.push(set);
+  }
+  mapDetails.replaceChildren(...sets);
+
+  function fieldset(legend: string, at: string): HTMLFieldSetElement {
+    const set = document.createElement("fieldset");
+    set.dataset.at = at;
+    const caption = document.createElement("legend");
+    caption.textContent = legend;
+    set.append(caption);
+    return set;
+  }
+  function labelled(caption: string, control: HTMLElement): HTMLLabelElement {
+    const wrapper = document.createElement("label");
+    wrapper.append(`${caption} `, control);
+    return wrapper;
+  }
+  function checkbox(checked: boolean, field: string): HTMLInputElement {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = checked;
+    input.dataset.field = field;
+    return input;
+  }
+  function number(value: number | null, field: string): HTMLInputElement {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "0";
+    input.value = value === null ? "" : String(value);
+    input.dataset.field = field;
+    return input;
+  }
+  function button(text: string, field: string, click: () => void): HTMLButtonElement {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.textContent = text;
+    control.dataset.field = field;
+    control.addEventListener("click", click);
+    return control;
+  }
+}
+
 function updateTitle(): void {
   document.title = windowTitle({ path: campaign?.path ?? null, dirty: campaign?.dirty ?? false, findings: currentFindings });
+  // Which revision the window shows, for a test to see that something was or was not an edit.
+  if (campaign === null) delete document.body.dataset.revision;
+  else document.body.dataset.revision = String(campaign.revision);
 }
 
 /** The findings to list: the check's, and the layout and recovery warnings while they stand. */
@@ -917,15 +1324,22 @@ function row(finding: Finding): HTMLLIElement {
   const label = document.createElement("span");
   label.className = "label";
   label.textContent = `${finding.severity} · ${finding.stage}${finding.code === null ? "" : ` · ${finding.code}`}`;
-  // A finding in a story node is a button: clicking it selects the node and reveals its form.
+  // A finding in a story node is a button: clicking it selects the node and reveals its form. One in a
+  // map or a placement opens a map view that shows it, with its cell selected.
   const nodeId = storyNodeOf(finding);
-  const message = document.createElement(nodeId === null ? "span" : "button");
+  const pointer = finding.location?.pointer;
+  const inMap = nodeId === null && pointer !== undefined && campaign !== null ? findingCell(maps(campaign.document), pointer, currentMapIndex()) : null;
+  const message = document.createElement(nodeId === null && inMap === null ? "span" : "button");
   message.className = "message";
   message.textContent = finding.message;
   if (message instanceof HTMLButtonElement && nodeId !== null) {
     message.type = "button";
     message.dataset.nodeId = nodeId;
     message.addEventListener("click", () => select(nodeId, true));
+  } else if (message instanceof HTMLButtonElement && pointer !== undefined) {
+    message.type = "button";
+    message.dataset.mapAt = pointer;
+    message.addEventListener("click", () => revealInMap(pointer));
   }
   item.append(label, message);
   return item;

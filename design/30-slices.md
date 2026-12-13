@@ -235,7 +235,7 @@ Acceptance:
 Out of scope: merging an outside change with unsaved edits, file locking.
 
 ## S11 — Lay out a world's map
-Status: todo
+Status: done
 Delivers: An author opens a world campaign, sees each scenario's map with what stands on it, places and moves
           buildings and scenery, paints terrain and zones, marks spawns and exits, draws paths on an explicit map,
           saves, and advances a playtest a tick at a time.

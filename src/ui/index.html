@@ -43,6 +43,7 @@
         </div>
         <pre id="playtest-text"></pre>
         <div id="playtest-actions" aria-label="Actions"></div>
+        <div id="playtest-tick" hidden><button id="playtest-advance" type="button">Advance 1 tick</button></div>
         <form id="playtest-result" aria-label="Result" hidden></form>
       </section>
       <section id="graph" aria-label="Story graph">
@@ -54,6 +55,43 @@
           <span id="graph-selection"></span>
         </div>
         <div class="canvas"><svg id="graph-canvas" role="img" aria-label="Story graph canvas"></svg></div>
+      </section>
+      <section id="map" aria-label="World map" hidden>
+        <div class="controls">
+          <label>View <select id="map-view"></select></label>
+          <label>Tool
+            <select id="map-tool">
+              <option value="select">Select</option>
+              <option value="building">Place building</option>
+              <option value="scenery">Place scenery</option>
+              <option value="move">Move</option>
+              <option value="terrain">Paint terrain</option>
+              <option value="spawn">Spawn point</option>
+              <option value="exit">Exit</option>
+              <option value="zone">Zone cells</option>
+              <option value="edge">Draw edge</option>
+            </select>
+          </label>
+          <label id="map-definition-label">Definition <select id="map-definition"></select></label>
+          <label>Rotation
+            <select id="map-rotation">
+              <option value="0">0</option>
+              <option value="90">90</option>
+              <option value="180">180</option>
+              <option value="270">270</option>
+            </select>
+          </label>
+          <label><input id="map-open" type="checkbox" checked /> Opens</label>
+          <button id="map-topology" type="button"></button>
+        </div>
+        <p id="map-note" role="status"></p>
+        <div id="map-shared" hidden>
+          <span id="map-shared-message"></span>
+          <button id="map-shared-apply" type="button">Apply</button>
+          <button id="map-shared-cancel" type="button">Cancel</button>
+        </div>
+        <div class="canvas"><svg id="map-canvas" role="img" aria-label="Map canvas"></svg></div>
+        <div id="map-details" aria-label="Selected cell"></div>
       </section>
       <div id="editor" aria-label="Story text"></div>
     </main>

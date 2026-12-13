@@ -1,11 +1,13 @@
 // The world, simulation and include fixtures, generated here from the engine's own builders and never edited
 // by hand. Hollow Moon is the package's file, read by `readHollowMoon` in `support.ts`.
 import {
+  buildWorldGraphCampaign,
   buildWorldGraphMvpCampaign,
   type BuiltCampaign,
   type CampaignInclude,
   type PortableCampaign,
   type PortableCatalog,
+  type WorldGraphCampaignSource,
 } from "@the-running-dev/game-engine";
 import {
   buildCampaign,
@@ -23,7 +25,124 @@ function catalog(title: string): PortableCatalog {
 export function worldFixture(): PortableCampaign {
   const built = buildWorldGraphMvpCampaign();
   if (!built.ok || !built.value) throw new Error(`the world-graph MVP did not build: ${JSON.stringify(built.errors)}`);
-  return toPortable(built.value, catalog("World Graph MVP"));
+  return structuredClone(toPortable(built.value, catalog("World Graph MVP")));
+}
+
+export const LAYOUT_FIXTURE_ID = "studio-layout";
+
+function definitionText(entityId: string): { name: { key: string; text: string }; description: { key: string; text: string } } {
+  return {
+    name: { key: `${LAYOUT_FIXTURE_ID}.${entityId}.name`, text: `${entityId} name` },
+    description: { key: `${LAYOUT_FIXTURE_ID}.${entityId}.description`, text: `${entityId} description` },
+  };
+}
+
+const guestSpawning = { everyTicks: 1, maxActiveGuests: 1, pool: [{ archetypeId: "guest", weight: 1 }] };
+
+/**
+ * A world whose two scenarios share one explicit map with zones and edges, and a second, orthogonal map no
+ * scenario uses. Two terrains and one scenery definition give the editor something to choose between.
+ */
+export const layoutSource: WorldGraphCampaignSource = {
+  startScenarioId: "harbour-day",
+  ticksPerDay: 100,
+  maxTicksPerAction: 10,
+  maps: [
+    {
+      id: "plaza",
+      text: definitionText("map-plaza"),
+      width: 4,
+      height: 3,
+      defaultTerrainId: "grass",
+      terrainOverrides: [{ position: { x: 0, y: 0 }, terrainId: "stone" }],
+      topology: {
+        kind: "explicit",
+        edges: [
+          { from: { x: 0, y: 1 }, to: { x: 1, y: 1 }, edgeCost: 1, allowed: true },
+          { from: { x: 1, y: 1 }, to: { x: 2, y: 1 }, edgeCost: 2, allowed: true },
+          { from: { x: 2, y: 1 }, to: { x: 3, y: 1 }, edgeCost: 1, allowed: true },
+          { from: { x: 2, y: 1 }, to: { x: 1, y: 1 }, edgeCost: 1, allowed: false },
+          { from: { x: 1, y: 1 }, to: { x: 1, y: 2 }, edgeCost: 1, allowed: true },
+          { from: { x: 1, y: 2 }, to: { x: 1, y: 1 }, edgeCost: 1, allowed: true },
+        ],
+      },
+      zones: [{ id: "market", text: definitionText("zone-market"), cells: [{ x: 1, y: 0 }, { x: 2, y: 0 }], serviceRadius: 1, maxOccupancy: 4 }],
+      spawnPoints: [{ x: 0, y: 1 }],
+      exits: [{ x: 3, y: 1 }],
+      tags: [],
+    },
+    {
+      id: "meadow",
+      text: definitionText("map-meadow"),
+      width: 3,
+      height: 2,
+      defaultTerrainId: "grass",
+      terrainOverrides: [],
+      topology: { kind: "orthogonal_grid" },
+      zones: [],
+      spawnPoints: [{ x: 0, y: 0 }],
+      exits: [{ x: 2, y: 1 }],
+      tags: [],
+    },
+  ],
+  terrain: [
+    { id: "grass", text: definitionText("terrain-grass"), walkable: true, buildable: true, moveCost: 1, tags: [] },
+    { id: "stone", text: definitionText("terrain-stone"), walkable: true, buildable: false, moveCost: 2, tags: [] },
+    { id: "water", text: definitionText("terrain-water"), walkable: false, buildable: false, moveCost: 1, tags: [] },
+  ],
+  scenery: [{ id: "palm", text: definitionText("scenery-palm"), footprint: { width: 1, height: 1 }, allowedRotations: [0, 90], placementRules: [], adjacencyEffects: [], tags: [] }],
+  needs: [{ id: "thirst", text: definitionText("need-thirst"), minimum: 0, maximum: 100, criticalBelow: 20, satisfiedAtOrAbove: 70 }],
+  opinions: [{ id: "price", text: definitionText("opinion-price"), minimum: -100, maximum: 100, neutral: 0 }],
+  products: [{ id: "water", text: definitionText("product-water"), unitCostCents: 50, price: { minimumCents: 100, maximumCents: 300, defaultCents: 100 }, effects: [], litter: null, tags: [] }],
+  buildings: [
+    {
+      id: "kiosk", text: definitionText("building-kiosk"), footprint: { width: 1, height: 1 }, entrances: [{ x: -1, y: 0 }], allowedRotations: [0],
+      constructionCostCents: 500, constructionWork: 0, constructionTaskPriority: 0, operatingCostCentsPerDay: 10, initialWear: 90, initialCleanliness: 80,
+      placementRules: [], adjacencyEffects: [],
+      operation: { kind: "service", products: [{ productId: "water", serviceTicks: 2, initialUnits: null, capacity: null, restockTaskPriority: 0 }], queueMaxLength: 5, baseServiceTicks: 2, staffRequirements: [], staffingTaskPriority: 0, effects: [] },
+      tags: [],
+    },
+  ],
+  guestArchetypes: [{
+    id: "guest", text: definitionText("guest-guest"), cashCents: { min: 100, max: 100 }, stayTicks: { min: 10, max: 10 }, patienceTicks: { min: 5, max: 5 }, initialSatisfaction: { min: 50, max: 50 },
+    needs: [{ needId: "thirst", initial: { min: 50, max: 50 }, driftByCurrentValue: { interpolation: "step", points: [{ input: 0, output: -1 }] }, utilityByCurrentValue: { interpolation: "step", points: [{ input: 0, output: 1 }] } }],
+    conditions: [], opinions: [{ definitionId: "price", initial: { min: 0, max: 0 } }], preferences: [], priceResistance: { interpolation: "step", points: [{ input: 0, output: 0 }] },
+    preferenceUtilityPerPoint: 0, qualityUtilityPerPoint: 0, attractivenessUtilityPerPoint: 0, travelPenaltyPerCost: 1, queuePenaltyPerTick: 1, safetyPenaltyPerPoint: 1, switchThresholdUtility: 1,
+    fallback: { kind: "leave" }, tags: [],
+  }],
+  staffRoles: [],
+  incidents: [],
+  objectives: [],
+  failures: [{ id: "bankrupt", text: definitionText("failure-bankrupt"), condition: { kind: "compare", metric: { kind: "finance", field: "cashCents" }, op: "lt", value: 0 }, requiredDurationTicks: 1, onTriggered: [], tags: [] }],
+  scenarios: [
+    {
+      id: "harbour-day", text: definitionText("scenario-harbour-day"), mapId: "plaza", startingCashCents: 2000,
+      unlockedContent: [{ kind: "building", id: "kiosk" }], activePolicyIds: [], scheduledChanges: [],
+      buildingPlacements: [{ definitionId: "kiosk", x: 1, y: 1, rotation: 0, open: true }],
+      sceneryPlacements: [{ definitionId: "palm", x: 0, y: 2, rotation: 90 }],
+      guestSpawning, objectiveIds: [], failureIds: ["bankrupt"], timeLimitTicks: null, timeLimitFailureId: null, resolutionPrecedence: "objectives_win",
+      buildingLimits: [], staffLimits: [], tags: [],
+    },
+    {
+      id: "harbour-night", text: definitionText("scenario-harbour-night"), mapId: "plaza", startingCashCents: 2000,
+      unlockedContent: [{ kind: "building", id: "kiosk" }], activePolicyIds: [], scheduledChanges: [],
+      buildingPlacements: [{ definitionId: "kiosk", x: 2, y: 2, rotation: 0, open: false }],
+      sceneryPlacements: [],
+      guestSpawning, objectiveIds: [], failureIds: ["bankrupt"], timeLimitTicks: null, timeLimitFailureId: null, resolutionPrecedence: "objectives_win",
+      buildingLimits: [], staffLimits: [], tags: [],
+    },
+  ],
+};
+
+/** `layoutSource`, through `buildWorldGraphCampaign`, `buildCampaign` and `toPortable`. */
+export function layoutFixture(): PortableCampaign {
+  const { content, authoredText } = buildWorldGraphCampaign(layoutSource);
+  const built = buildCampaign(
+    { id: LAYOUT_FIXTURE_ID, kindId: "world-graph", version: "1.0.0", titleKey: `${LAYOUT_FIXTURE_ID}.campaign.title`, content },
+    [{ key: `${LAYOUT_FIXTURE_ID}.campaign.title`, text: "Studio Layout Fixture" }, ...authoredText],
+  );
+  if (!built.ok || !built.value) throw new Error(`the layout fixture did not build: ${JSON.stringify(built.errors)}`);
+  return structuredClone(toPortable(built.value, catalog("Studio Layout Fixture")));
 }
 
 export const SIMULATION_FIXTURE_ID = "studio-simulation-fixture";
