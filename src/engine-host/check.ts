@@ -8,6 +8,7 @@ import {
   type PortableCampaign,
 } from "@the-running-dev/game-engine";
 import { checkCampaignReachability, type CampaignCheckReport } from "@the-running-dev/game-engine/authoring";
+import { locate } from "../document/locate.js";
 import type { CheckResult, Finding, Revision } from "../shared/contract.js";
 import type { CampaignSchema } from "./schema.js";
 
@@ -45,8 +46,8 @@ export function checkDocument(schema: CampaignSchema, revision: Revision, docume
   const findings: Finding[] = [];
   try {
     const registry = buildValidatedContentRegistry([built], ENGINE_KINDS);
-    findings.push(...registry.errors.map((issue) => engineFinding(issue, "error")));
-    findings.push(...registry.warnings.map((issue) => engineFinding(issue, "warning")));
+    findings.push(...registry.errors.map((issue) => engineFinding(issue, "error", portable)));
+    findings.push(...registry.warnings.map((issue) => engineFinding(issue, "warning", portable)));
     if (registry.errors.length > 0 || !registry.ok) return { revision, findings, reachability: null };
   } catch (error) {
     return { revision, findings: [...findings, internalFinding(error)], reachability: null };
@@ -55,7 +56,7 @@ export function checkDocument(schema: CampaignSchema, revision: Revision, docume
   if (portable.campaign.kindId !== "story-graph") return { revision, findings, reachability: null };
   try {
     const report = checkCampaignReachability(built);
-    return { revision, findings: [...findings, ...reachabilityFindings(report)], reachability: report };
+    return { revision, findings: [...findings, ...reachabilityFindings(report, portable)], reachability: report };
   } catch (error) {
     return { revision, findings: [...findings, internalFinding(error)], reachability: null };
   }
@@ -68,33 +69,38 @@ export function describeEngineIssue(issue: EngineIssue): string {
   return `${issue.code}${where}${details}`;
 }
 
-export function engineFinding(issue: EngineIssue, severity: Finding["severity"]): Finding {
-  return { stage: "engine", severity, code: issue.code, message: describeEngineIssue(issue), location: null };
+/** An engine issue as a finding, located in `document` where its path names one place (`locate`). */
+export function engineFinding(issue: EngineIssue, severity: Finding["severity"], document: PortableCampaign): Finding {
+  const location = issue.path === undefined ? null : locate(document, issue.path);
+  return { stage: "engine", severity, code: issue.code, message: describeEngineIssue(issue), location };
 }
 
-/** An unreachable ending or a requirement that can never hold is an error; a verdict the bounded search left `unknown` is a warning. */
-export function reachabilityFindings(report: CampaignCheckReport): Finding[] {
+/**
+ * An unreachable ending or a requirement that can never hold is an error; a verdict the bounded search
+ * left `unknown` is a warning. Each is located at the node its ending or choice is on.
+ */
+export function reachabilityFindings(report: CampaignCheckReport, document: PortableCampaign): Finding[] {
   const findings: Finding[] = [];
   const bound = report.bounded ? ` within the search bound of ${report.exploredStates} states` : "";
   for (const ending of report.endings) {
     if (ending.status === "unreachable") {
-      findings.push(reachabilityFinding("error", `Ending "${ending.endingId}" at node "${ending.nodeId}" is unreachable.`));
+      findings.push(reachabilityFinding(document, ending.nodeId, "error", `Ending "${ending.endingId}" at node "${ending.nodeId}" is unreachable.`));
     } else if (ending.status === "unknown") {
-      findings.push(reachabilityFinding("warning", `Ending "${ending.endingId}" at node "${ending.nodeId}" was not shown reachable${bound}.`));
+      findings.push(reachabilityFinding(document, ending.nodeId, "warning", `Ending "${ending.endingId}" at node "${ending.nodeId}" was not shown reachable${bound}.`));
     }
   }
   for (const choice of report.choiceRequirements) {
     if (choice.status === "unsatisfiable") {
-      findings.push(reachabilityFinding("error", `Choice "${choice.choiceId}" at node "${choice.nodeId}" has a requirement that can never hold.`));
+      findings.push(reachabilityFinding(document, choice.nodeId, "error", `Choice "${choice.choiceId}" at node "${choice.nodeId}" has a requirement that can never hold.`));
     } else if (choice.status === "unknown") {
-      findings.push(reachabilityFinding("warning", `Choice "${choice.choiceId}" at node "${choice.nodeId}" was not shown satisfiable${bound}.`));
+      findings.push(reachabilityFinding(document, choice.nodeId, "warning", `Choice "${choice.choiceId}" at node "${choice.nodeId}" was not shown satisfiable${bound}.`));
     }
   }
   return findings;
 }
 
-function reachabilityFinding(severity: Finding["severity"], message: string): Finding {
-  return { stage: "reachability", severity, code: null, message, location: null };
+function reachabilityFinding(document: PortableCampaign, nodeId: string, severity: Finding["severity"], message: string): Finding {
+  return { stage: "reachability", severity, code: null, message, location: locate(document, nodeId) };
 }
 
 export function internalFinding(error: unknown): Finding {

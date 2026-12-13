@@ -18,7 +18,7 @@ import type {
 import { createCanvas } from "./canvas.js";
 import { createCheckScheduler } from "./checks.js";
 import { nodeKind, storyTextFields, textAt } from "./fields.js";
-import { countBySeverity, describeStudioError } from "./findings.js";
+import { countBySeverity, describeStudioError, storyNodeOf } from "./findings.js";
 import { buildReport, canStartPlaytest, initialValue, isStale, resolveKey } from "./playtest.js";
 import { layoutGraph, layoutToSave, placedFrom, type Point } from "./graph-layout.js";
 import { windowTitle } from "./title.js";
@@ -577,9 +577,16 @@ function row(finding: Finding): HTMLLIElement {
   const label = document.createElement("span");
   label.className = "label";
   label.textContent = `${finding.severity} · ${finding.stage}${finding.code === null ? "" : ` · ${finding.code}`}`;
-  const message = document.createElement("span");
+  // A finding in a story node is a button: clicking it selects the node and reveals its form.
+  const nodeId = storyNodeOf(finding);
+  const message = document.createElement(nodeId === null ? "span" : "button");
   message.className = "message";
   message.textContent = finding.message;
+  if (message instanceof HTMLButtonElement && nodeId !== null) {
+    message.type = "button";
+    message.dataset.nodeId = nodeId;
+    message.addEventListener("click", () => select(nodeId, true));
+  }
   item.append(label, message);
   return item;
 }

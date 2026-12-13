@@ -103,6 +103,26 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 1000));
   report.broken.paneAfterMenu = await page(`({ state: ${pane}.dataset.state, status: document.getElementById("playtest-status").textContent })`);
 
+  // S6.3: a finding in a story scene, clicked the way a person clicks it.
+  const jumped = `(() => {
+    const form = document.querySelector('#editor section[data-node-id="beacon-lit"]');
+    const box = form.getBoundingClientRect();
+    return {
+      canvasSelected: document.querySelector('#graph-canvas g[data-selected="true"]')?.dataset.nodeId ?? null,
+      formSelected: document.querySelector('#editor section[data-selected="true"]')?.dataset.nodeId ?? null,
+      formOnScreen: box.top >= 0 && box.top < window.innerHeight,
+      selection: document.getElementById("graph-selection").textContent,
+    };
+  })()`;
+  report.broken.jump = {
+    errors: await page(`[...document.querySelectorAll('#findings li[data-severity="error"]')].map((item) => ({ code: item.dataset.code ?? null, nodeId: item.querySelector("button.message")?.dataset.nodeId ?? null }))`),
+    unreachableButtons: await page(`document.querySelectorAll('#findings li[data-code="unreachable_node"] button.message').length`),
+    before: await page(jumped),
+  };
+  await page(`document.querySelector('#findings li[data-code="missing_string_key"] button.message').click()`);
+  await waitFor(page, `document.querySelector('#editor section[data-selected="true"]') !== null`);
+  report.broken.jump.after = await page(jumped);
+
   // S5: the story graph of a fresh copy, a node dragged with the mouse, a scene added, saved, and reopened.
   const node = (id) => `document.querySelector('#graph-canvas g[data-node-id="${id}"]')`;
   await page(`document.getElementById("open").click()`);

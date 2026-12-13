@@ -4,6 +4,46 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-13 — S6: The window test runs after the other test files, alone
+
+Context: S1.7 asserts that the window answers within 250 ms while a check runs. S6.2 adds a test file that runs Hollow Moon's reachability search, and vitest ran it in a parallel worker beside the window test: the window answered in 696 ms, on a 16-core machine.
+
+Chosen: `npm test` runs every other file first, then `test/e2e` in a second vitest run of its own, so the timing measures the window against the check it starts and nothing else.
+
+Rejected: Raising the 250 ms bound: it would measure the test machine's load, and stop guarding S1.7. Turning off file parallelism for the whole suite: every unit file would wait on the others for no gain.
+
+---
+
+### 2026-12-13 — S6: A path that names only a value is located where the document holds it once
+
+Context: Most engine validation paths are not locations. A story graph's dangling goto, duplicate id, missing string key and unreachable node name only the value, a simulation's duplicate id and dangling reference likewise, and an include cycle is `a -> b -> a`. The contract asks `locate` for a pointer or null, from the path alone.
+
+Chosen: `locate` maps the forms that are locations (`content…` with `[i]` steps, `<node>.awaits…`, `<node>.<choice id>.params…`, `<campaign>.<alias>…`, a simulation's root-relative tuning paths), then reads any other path as a value: a story node id, the campaign's id, title key or kind, a string key, and then a string the content holds in exactly one place. A value found in two places or none gives null. Engine 0.19.0, one injected error per form: 73 of Hollow Moon's 109 engine and reachability findings have no location (the duplicate choice id, and 72 `undeclared_param` cascades naming a variable used throughout), none of the world fixture's 3, and 1 of the simulation fixture's 4 (the duplicate id).
+
+Rejected: Locating a value at its first occurrence: a duplicate id would jump to the original, not the copy. Reading the engine's `details` for a location: `locate`'s contracted signature takes the path alone, and the details are not a stable shape across codes. Locating only the `content…` forms: every story-graph reference error, the most common kind an author makes, would have no link.
+
+---
+
+### 2026-12-13 — S6: The engine host imports `locate` from `document`
+
+Context: S6 sets `Finding.location` in `engine-host`, and the mapping is `document`'s `locate`. The design says `engine-host` depends on no other Studio module.
+
+Chosen: `engine-host` imports `document/locate.ts`, which is pure and imports only `document`'s own `graph.ts` and `patch.ts`, so no cycle and nothing from Electron reaches the utility process. The slice's own Touches line names both modules for this.
+
+Rejected: Setting locations in `ui` after the check returns: the playtest gate's findings and the check's would each need it, and `CheckResult` would cross the bridge with locations the contract says it carries already set. A copy of `locate` in `engine-host`: two mappings of one grammar to keep in step.
+
+---
+
+### 2026-12-13 — S6: Reachability findings are located at their scene
+
+Context: An unreachable ending or an unsatisfiable choice comes from the reachability report with a node id, not an engine path.
+
+Chosen: Each is located with `locate(document, nodeId)`, so it links to its scene like any other story finding. A choice's finding names the scene, not the choice inside it.
+
+Rejected: Leaving them unlocated, as S1 did: they are the findings an author most needs to find, and the node id is already in hand. Pointing a choice's finding at the choice: the form a click opens is the scene's, so the scene is where it lands either way.
+
+---
+
 ### 2026-12-13 — S5: Removing a scene leaves the choices that went to it pointing nowhere
 
 Context: A scene can be the target of choices, branches, results and transitions in other scenes. Removing it has to do something about those.

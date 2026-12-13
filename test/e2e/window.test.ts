@@ -34,6 +34,14 @@ interface ShownWindow {
   readonly findings: readonly ShownFinding[];
 }
 
+/** Where a finding's jump left the window: the canvas's and the editor's selection, and whether the scene's form is on screen. */
+interface Jumped {
+  canvasSelected: string | null;
+  formSelected: string | null;
+  formOnScreen: boolean;
+  selection: string;
+}
+
 interface ProbeReport {
   readonly contextIsolation: boolean;
   readonly nodeIntegration: boolean;
@@ -55,7 +63,12 @@ interface ProbeReport {
     readonly startDisabledWhileUnchecked: boolean;
     readonly restarted: { revision: string; stale: string; seed: string; text: string };
   };
-  readonly broken: { window: ShownWindow; startDisabled: boolean; paneAfterMenu: { state: string; status: string } };
+  readonly broken: {
+    window: ShownWindow;
+    startDisabled: boolean;
+    paneAfterMenu: { state: string; status: string };
+    jump: { errors: { code: string | null; nodeId: string | null }[]; unreachableButtons: number; before: Jumped; after: Jumped };
+  };
   readonly graph: {
     readonly nodes: number;
     readonly lines: number;
@@ -137,8 +150,12 @@ function expectedFindings(): ShownFinding[] {
 describe("the Studio window", () => {
   it("opens, checks, edits, plays and lays out campaigns in a window without Node (S1.1, S1.2, S1.3, S1.7, S3, S4, S5)", { timeout: 540_000 }, async () => {
     const original = readFileSync(HOLLOW_MOON_PATH, "utf8");
-    const broken = readHollowMoon() as { campaign: { content: { startNodeId: string } } };
+    const broken = readHollowMoon() as { campaign: { content: { startNodeId: string; nodes: Record<string, { textKey: string }> } } };
     broken.campaign.content.startNodeId = "nowhere";
+    // S6.3: an error in the last scene, whose form starts below the fold.
+    const lastScene = broken.campaign.content.nodes["beacon-lit"];
+    if (lastScene === undefined) throw new Error("Hollow Moon has no beacon-lit scene");
+    lastScene.textKey = "hollow-moon.beacon-lit.no-such-text";
     const folder = writeFiles({
       "format1.json": '{"formatVersion": 1}',
       "editable.campaign.json": original,
@@ -217,6 +234,17 @@ describe("the Studio window", () => {
     expect(report.broken.window.findings.some((finding) => finding.severity === "error")).toBe(true);
     expect(report.broken.startDisabled).toBe(true);
     expect(report.broken.paneAfterMenu).toEqual({ state: "idle", status: "" });
+
+    // S6.3: the error in the last scene is a button; clicking it selects that scene on the canvas and
+    // brings its form on screen. The dangling start id names no scene, so it is not a button. With no
+    // start, all 85 scenes are unreachable, and each of those warnings is a button to its scene.
+    expect(report.broken.jump.errors).toEqual([
+      { code: "dangling_reference", nodeId: null },
+      { code: "missing_string_key", nodeId: "beacon-lit" },
+    ]);
+    expect(report.broken.jump.unreachableButtons).toBe(85);
+    expect(report.broken.jump.before).toEqual({ canvasSelected: null, formSelected: null, formOnScreen: false, selection: "" });
+    expect(report.broken.jump.after).toEqual({ canvasSelected: "beacon-lit", formSelected: "beacon-lit", formOnScreen: true, selection: "Selected: beacon-lit" });
 
     // S5.1 in the window: one node per scene and one line per transition.
     expect(report.graph.nodes).toBe(85);
