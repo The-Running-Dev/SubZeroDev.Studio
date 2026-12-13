@@ -343,7 +343,7 @@ Acceptance:
 Out of scope: reference pickers and event chains (S16); balancing.
 
 ## S16 — Pick references and follow a simulation's event chains
-Status: todo
+Status: done
 Delivers: A field that names another row offers that table's ids, and an author follows each event chain on the
           canvas from step to step.
 Touches: `ui` (the reference map and pickers, the event-chain canvas), `document` (`graphs` for event chains)

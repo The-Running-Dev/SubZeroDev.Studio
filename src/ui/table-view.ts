@@ -5,6 +5,7 @@
 import { tables, CONTENT_POINTER } from "../document/tables.js";
 import type { OpenCampaign, TableProjection } from "../shared/contract.js";
 import { createSchemaForm, type FormEdits } from "./schema-form-view.js";
+import { referenceIds } from "./references.js";
 import { addRow, removeRow, rowForm, settingsForm } from "./table-form.js";
 
 export interface TableElements {
@@ -36,7 +37,7 @@ export function createTableView(elements: TableElements, schema: unknown, edits:
   let tableId: string | null = null;
   let rowIndex: number | null = null;
   let current: OpenCampaign | null = null;
-  const rowView = createSchemaForm(form, schema, edits);
+  const rowView = createSchemaForm(form, schema, edits, referenceIds);
   const settingsView = createSchemaForm(elements.settingsForm, schema, edits);
 
   tableList.addEventListener("change", () => {

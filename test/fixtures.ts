@@ -13,6 +13,7 @@ import {
   buildCampaign,
   buildSimulationCampaign,
   toPortable,
+  type EventDefinitionSource,
   type SimulationCampaignSource,
   type StoryGraphCampaign,
 } from "@the-running-dev/game-engine/authoring";
@@ -150,7 +151,7 @@ export const SIMULATION_FIXTURE_ID = "studio-simulation-fixture";
 /** A small simulation: one housing, one location, one background and one scenario. */
 export const simulationSource: SimulationCampaignSource = {
   description: { key: "studio-sim.campaign.description", text: "A small simulation for Studio's tests." },
-  jobs: [], courses: [], items: [], events: [], npcs: [], opportunities: [], achievements: [], headlines: [],
+  jobs: [], courses: [], items: [], npcs: [], opportunities: [], achievements: [], headlines: [],
   difficulties: [], traits: [], skills: [], projects: [], businesses: [], goals: [], employers: [],
   housing: [{
     id: "housing-free",
@@ -182,6 +183,15 @@ export const simulationSource: SimulationCampaignSource = {
     startingCashCents: 0, startingHousingId: "housing-free", startingLocationId: "home",
     startingInventory: [], goalIds: [], weekLimit: 3, mode: "classic", goalFailurePrecedence: "goals_win",
   }],
+  // One event chain, its events out of step order, one step without a number and one event outside it.
+  // Weight 0 keeps each out of the weekly draw, so no playtest of the fixture ever fires one.
+  eventChains: [{ id: "chain-move", scope: "game", label: { key: "studio-sim.chain.move.label", text: "Moving House" } }],
+  events: [
+    chainEvent("event-move-day", "Moving Day", { chainId: "chain-move", chainStep: 2 }),
+    chainEvent("event-move-after", "Settling In", { chainId: "chain-move" }),
+    chainEvent("event-quiet", "A Quiet Week", {}),
+    chainEvent("event-move-plan", "Planning the Move", { chainId: "chain-move", chainStep: 1, scheduledEvents: [{ eventId: "event-move-day", inWeeks: 2 }] }),
+  ],
   scenarioId: "scenario-short",
   goalFailurePrecedence: "goals_win",
   sceneTemplate: { key: "studio-sim.scene.status", text: "Week {week}." },
@@ -192,6 +202,26 @@ export const simulationSource: SimulationCampaignSource = {
     endWeek: { key: "studio-sim.action.end-week.label", text: "End week" },
   },
 };
+
+/** An event, in the chain and at the step `step` names, whose automatic outcome schedules `scheduledEvents`. */
+function chainEvent(
+  id: string,
+  title: string,
+  step: { readonly chainId?: string; readonly chainStep?: number; readonly scheduledEvents?: { eventId: string; inWeeks: number }[] },
+): EventDefinitionSource {
+  return {
+    id,
+    category: "life",
+    title: { key: `studio-sim.event.${id}.title`, text: title },
+    description: { key: `studio-sim.event.${id}.description`, text: `${title}.` },
+    weight: 0,
+    conditions: { all: [] },
+    tags: [],
+    ...(step.chainId === undefined ? {} : { chainId: step.chainId }),
+    ...(step.chainStep === undefined ? {} : { chainStep: step.chainStep }),
+    automaticOutcome: { effects: [], messages: [], ...(step.scheduledEvents === undefined ? {} : { scheduledEvents: step.scheduledEvents }) },
+  };
+}
 
 /** `simulationSource`, through `buildSimulationCampaign` and `toPortable`. */
 export function simulationFixture(): PortableCampaign {

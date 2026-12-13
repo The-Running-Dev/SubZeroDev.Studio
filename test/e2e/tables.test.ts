@@ -291,6 +291,52 @@ describe("a world's definitions in the window (S14.1–S14.3)", () => {
   });
 });
 
+describe("a simulation's references and event chains in the window (S16.2, S16.4)", () => {
+  it("offers a reference's ids, shows a chain, opens a node's row, and undoes a step's change", { timeout: 240_000 }, async () => {
+    const folder = writeFiles({ "sim.campaign.json": JSON.stringify(simulationFixture(), null, 2) });
+    const app = await launch();
+    try {
+      const window = await open(app, join(folder, "sim.campaign.json"));
+      const edges = (): Promise<string[]> =>
+        window.locator("#chain-canvas line").evaluateAll((lines) => lines.map((line) => `${(line as SVGLineElement).dataset["from"]}>${(line as SVGLineElement).dataset["to"]}`));
+
+      // S16.4: the chain, chosen, on the canvas.
+      await window.waitForSelector("#chains:not([hidden])");
+      expect(await window.locator("#chain-list option").allTextContents()).toEqual(["chain-move"]);
+      await window.selectOption("#chain-list", "chain-move");
+      expect(await window.locator("#chain-canvas g[data-node-id]").evaluateAll((nodes) => nodes.map((node) => (node as SVGGElement).dataset["nodeId"]))).toEqual([
+        "event-move-plan",
+        "event-move-day",
+        "event-move-after",
+      ]);
+      const before = await edges();
+      expect(before).toEqual(["event-move-plan>event-move-day", "event-move-day>event-move-after", "event-move-plan>event-move-day"]);
+      expect(await window.locator("#chain-canvas line title").allTextContents()).toContain("event-move-plan → event-move-day: in 2 weeks");
+
+      // A node opens its event's row form, where chainId offers the chains' ids (S16.2).
+      await window.click('#chain-canvas g[data-node-id="event-move-day"]');
+      await window.waitForSelector('#tables[data-table="events"][data-row="event-move-day"]');
+      expect(await window.locator('#row-form select[data-field="chainId"] option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value))).toEqual([
+        "",
+        "chain-move",
+      ]);
+      expect(await window.inputValue('#row-form select[data-field="chainId"]')).toBe("chain-move");
+
+      // Its step moved before the first: the graph follows, and undo restores it.
+      const revision = Number(await window.getAttribute("body", "data-revision"));
+      await window.fill('#row-form input[data-field="chainStep"]', "0");
+      await window.dispatchEvent('#row-form input[data-field="chainStep"]', "change");
+      await window.waitForFunction((at) => document.body.dataset["revision"] === at, String(revision + 1));
+      expect(await edges()).toEqual(["event-move-day>event-move-plan", "event-move-plan>event-move-after", "event-move-plan>event-move-day"]);
+      await choose(app, "undo");
+      await window.waitForFunction((at) => document.body.dataset["revision"] === at, String(revision));
+      expect(await edges()).toEqual(before);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 async function launch(): Promise<ElectronApplication> {
   const env: Record<string, string> = { ...(process.env as Record<string, string>) };
   delete env["ELECTRON_RUN_AS_NODE"];
