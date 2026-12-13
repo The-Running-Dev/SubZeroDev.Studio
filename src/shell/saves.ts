@@ -24,6 +24,11 @@ export class WindowFiles {
     this.#files.set(windowId, { path, digest, queue: Promise.resolve() });
   }
 
+  /** The file the window has open, or null before it opens one. */
+  pathOf(windowId: number): string | null {
+    return this.#files.get(windowId)?.path ?? null;
+  }
+
   closed(windowId: number): void {
     this.#files.delete(windowId);
   }

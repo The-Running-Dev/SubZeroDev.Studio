@@ -1,7 +1,11 @@
+import { graphs, LAYOUT_WARNING } from "../document/graph.js";
 import { applyEdit, markSaved, openCampaign, redo, setText, undo } from "../document/index.js";
+import { addChoice, addScene, newSceneId, removeChoice, removeScene, setGoto } from "../document/story.js";
 import type {
   CheckResult,
+  Edit,
   Finding,
+  GraphProjection,
   MenuCommand,
   OpenCampaign,
   OpenedCampaign,
@@ -11,10 +15,12 @@ import type {
   StudioApi,
   StudioError,
 } from "../shared/contract.js";
+import { createCanvas } from "./canvas.js";
 import { createCheckScheduler } from "./checks.js";
-import { storyTextFields, textAt } from "./fields.js";
+import { nodeKind, storyTextFields, textAt } from "./fields.js";
 import { countBySeverity, describeStudioError } from "./findings.js";
 import { buildReport, canStartPlaytest, initialValue, isStale, resolveKey } from "./playtest.js";
+import { layoutGraph, layoutToSave, placedFrom, type Point } from "./graph-layout.js";
 import { windowTitle } from "./title.js";
 
 declare global {
@@ -34,6 +40,17 @@ const playStatus = element<HTMLSpanElement>("playtest-status");
 const playText = element<HTMLPreElement>("playtest-text");
 const playActions = element<HTMLDivElement>("playtest-actions");
 const resultForm = element<HTMLFormElement>("playtest-result");
+const addSceneButton = element<HTMLButtonElement>("scene-add");
+const removeSceneButton = element<HTMLButtonElement>("scene-remove");
+const addChoiceButton = element<HTMLButtonElement>("choice-add");
+const selection = element<HTMLSpanElement>("graph-selection");
+const canvas = createCanvas(document.getElementById("graph-canvas") as unknown as SVGSVGElement, {
+  select: (nodeId) => select(nodeId, true),
+  moved: (nodeId, at) => {
+    placed.set(nodeId, at);
+    renderGraph();
+  },
+});
 
 /** The open campaign. It changes only through `document`'s functions (invariant 3). */
 let campaign: OpenCampaign | null = null;
@@ -42,6 +59,14 @@ let currentFindings: readonly Finding[] | null = null;
 /** Every text field on the page, by the pointer of the key it edits. */
 const fields = new Map<string, HTMLInputElement | HTMLTextAreaElement>();
 let saving = false;
+/** The story graph's positions the author placed, by dragging or in the sidecar the campaign opened with. Saving writes them. */
+let placed = new Map<string, Point>();
+/** The selected scene, which the graph's buttons act on. */
+let selected: string | null = null;
+/** The editor and canvas show this shape of the graph; a change to it rebuilds them. */
+let shape = "";
+/** The sidecar's warning, kept in view until a save writes the layout again: rechecks replace every other finding. */
+let layoutWarning: Finding | null = null;
 /** Changes asked for while a save is in flight. They run once it returns, so the revision a save wrote is still current when it is marked saved. */
 const afterSave: (() => void)[] = [];
 
@@ -64,6 +89,22 @@ const checks = createCheckScheduler((revision) => void check(revision), {
 openButton.addEventListener("click", () => void openFromDialog());
 startButton.addEventListener("click", () => void startPlaytest());
 stopButton.addEventListener("click", () => void stopPlaytest());
+addSceneButton.addEventListener("click", () =>
+  // The id is chosen when the edit applies, not at the click: an add deferred by a save would
+  // otherwise reuse an id that an earlier deferred add has taken since, and replace that scene.
+  structural((open) => {
+    const nodeId = newSceneId(open.document);
+    return { edit: addScene(open.document, nodeId), then: () => select(nodeId, true) };
+  }),
+);
+removeSceneButton.addEventListener("click", () => {
+  const nodeId = selected;
+  if (nodeId !== null) structural((open) => ({ edit: removeScene(open, nodeId), then: () => select(null, false) }));
+});
+addChoiceButton.addEventListener("click", () => {
+  const nodeId = selected;
+  if (nodeId !== null) structural((open) => ({ edit: addChoice(open.document, nodeId, nodeId) }));
+});
 resultForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void reportResult();
@@ -127,11 +168,14 @@ function render(opened: Result<OpenedCampaign, StudioError>): void {
   const { path, document, digest, findings } = opened.value;
   checks.dispose();
   campaign = openCampaign(path, document, digest);
-  currentFindings = findings.findings;
+  layoutWarning = findings.findings.find((finding) => finding.stage === "internal" && finding.code === LAYOUT_WARNING) ?? null;
+  currentFindings = findings.findings.filter((finding) => finding !== layoutWarning);
+  placed = placedFrom(opened.value.layout);
+  selected = null;
   // The shell stopped the window's playtest when it opened this file.
   endPlaytest("");
   buildEditor(campaign);
-  showFindings(findings);
+  showFindings({ ...findings, findings: currentFindings });
 }
 
 /** A field's text changed: one edit, one undo step. */
@@ -143,19 +187,43 @@ function edited(at: string, text: string): void {
   if (campaign === null || textAt(campaign.document, at) === text) return;
   const applied = applyEdit(campaign, setText(campaign.document, at, text));
   if (!applied.ok) {
-    show("rejected", `Studio could not change ${applied.error.path}: ${applied.error.kind}`, currentFindings ?? []);
+    show("rejected", `Studio could not change ${applied.error.path}: ${applied.error.kind}`, displayed(currentFindings ?? []));
     return;
   }
   changed(applied.value);
+}
+
+/**
+ * One edit that changes the graph's shape, made from the campaign as it is when the edit applies, and
+ * waiting for a save like any edit. `then` runs once it has applied.
+ */
+function structural(make: (open: OpenCampaign) => { readonly edit: Edit; readonly then?: () => void }): void {
+  if (saving) {
+    afterSave.push(() => structural(make));
+    return;
+  }
+  if (campaign === null) return;
+  const { edit, then } = make(campaign);
+  const applied = applyEdit(campaign, edit);
+  if (!applied.ok) {
+    show("rejected", `Studio could not change ${applied.error.path}: ${applied.error.kind}`, displayed(currentFindings ?? []));
+    return;
+  }
+  changed(applied.value);
+  then?.();
 }
 
 /** The campaign moved to another revision: show it, and check it once the edits stop. */
 function changed(next: OpenCampaign): void {
   campaign = next;
   currentFindings = null;
-  for (const [at, field] of fields) {
-    const text = textAt(next.document, at);
-    if (field.value !== text) field.value = text;
+  if (shapeOf(next) !== shape) buildEditor(next);
+  else {
+    for (const [at, field] of fields) {
+      const text = textAt(next.document, at);
+      if (field.value !== text) field.value = text;
+    }
+    renderGraph();
   }
   status.dataset.state = "checking";
   status.textContent = `${next.path ?? "New campaign"}: checking…`;
@@ -188,12 +256,13 @@ async function save(): Promise<void> {
   try {
     const saved = await window.studio.save(document, revision, false);
     if (!saved.ok) {
-      show("rejected", describeStudioError(saved.error), currentFindings ?? []);
+      show("rejected", describeStudioError(saved.error), displayed(currentFindings ?? []));
       return;
     }
     // Nothing changes the campaign while saving, so the revision written is still current.
     if (campaign.revision === saved.value.revision) campaign = markSaved(campaign, saved.value.path, saved.value.digest);
     updateTitle();
+    await saveLayout(campaign);
   } finally {
     saving = false;
     // Edits made while saving apply now, after the save: they leave the window dirty.
@@ -201,13 +270,68 @@ async function save(): Promise<void> {
   }
 }
 
+/**
+ * Writes the layout sidecar after a save. A failure is a warning, never a failed save: the campaign is
+ * already on disk, and the next save tries the layout again.
+ */
+async function saveLayout(open: OpenCampaign): Promise<void> {
+  let written: Result<void, StudioError>;
+  try {
+    written = await window.studio.writeLayout(layoutToSave(open.document.campaign.id, storyGraph(open), placed));
+  } catch (error) {
+    written = { ok: false, error: { kind: "file", error: { kind: "io", path: "", code: error instanceof Error ? error.message : String(error) } } };
+  }
+  layoutWarning = written.ok
+    ? null
+    : { stage: "internal", severity: "warning", code: LAYOUT_WARNING, message: `The campaign was saved, but its layout was not: ${describeStudioError(written.error)}`, location: null };
+  if (currentFindings !== null) showFindings({ revision: open.revision, findings: currentFindings, reachability: null });
+  else list.replaceChildren(...displayed([]).map(row));
+}
+
+function storyGraph(open: OpenCampaign): GraphProjection | null {
+  return graphs(open.document)[0] ?? null;
+}
+
+/** What the editor and canvas are built from: the scenes, their text fields and their transitions. */
+function shapeOf(open: OpenCampaign): string {
+  const graph = storyGraph(open);
+  return JSON.stringify([storyTextFields(open.document).map(({ nodeId, fields: nodeFields }) => [nodeId, nodeFields.map((field) => field.at)]), graph?.edges.map((edge) => [edge.at, edge.to])]);
+}
+
+function renderGraph(): void {
+  const graph = campaign === null ? null : storyGraph(campaign);
+  const start = campaign === null ? null : (campaign.document.campaign.content as { startNodeId?: unknown }).startNodeId;
+  canvas.render(graph, graph === null ? new Map() : layoutGraph(graph, typeof start === "string" ? start : null, placed), selected);
+  const kind = campaign === null || selected === null ? null : nodeKind(campaign.document, selected);
+  if (kind === null) selected = null;
+  addSceneButton.disabled = graph === null;
+  removeSceneButton.disabled = kind === null;
+  addChoiceButton.disabled = kind !== "choice";
+  selection.textContent = selected === null ? "" : `Selected: ${selected}`;
+  for (const section of editor.querySelectorAll<HTMLElement>("section[data-node-id]")) {
+    if (section.dataset.nodeId === selected) section.dataset.selected = "true";
+    else delete section.dataset.selected;
+  }
+}
+
+function select(nodeId: string | null, reveal: boolean): void {
+  selected = nodeId;
+  renderGraph();
+  if (reveal && nodeId !== null) editor.querySelector<HTMLElement>(`section[data-node-id="${CSS.escape(nodeId)}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
 function buildEditor(open: OpenCampaign): void {
   fields.clear();
+  shape = shapeOf(open);
+  const graph = storyGraph(open);
+  const targets = new Map(graph?.edges.map((edge) => [edge.at, edge.to]) ?? []);
+  const nodeIds = graph?.nodes.map((node) => node.id) ?? [];
   const sections = storyTextFields(open.document).map(({ nodeId, fields: nodeFields }) => {
     const section = document.createElement("section");
     section.dataset.nodeId = nodeId;
     const heading = document.createElement("h2");
     heading.textContent = nodeId;
+    heading.addEventListener("click", () => select(nodeId, false));
     section.append(heading);
     for (const { at, label, multiline } of nodeFields) {
       const wrapper = document.createElement("label");
@@ -222,16 +346,43 @@ function buildEditor(open: OpenCampaign): void {
       fields.set(at, input);
       wrapper.append(caption, input);
       section.append(wrapper);
+      const choice = /\/choices\/(\d+)\/labelKey$/.exec(at);
+      if (choice !== null) section.append(choiceControls(nodeId, Number(choice[1]), at.replace(/labelKey$/, "goto"), targets, nodeIds));
     }
     return section;
   });
   editor.replaceChildren(...sections);
+  renderGraph();
   updateTitle();
 }
 
+/** Where a choice goes, as a list of the scenes, and a button that removes the choice. */
+function choiceControls(nodeId: string, index: number, gotoAt: string, targets: ReadonlyMap<string, string>, nodeIds: readonly string[]): HTMLElement {
+  const wrapper = document.createElement("div");
+  wrapper.className = "choice-controls";
+  const caption = document.createElement("span");
+  caption.textContent = "goes to";
+  const goto = document.createElement("select");
+  goto.dataset.at = gotoAt;
+  const current = targets.get(gotoAt) ?? "";
+  for (const id of nodeIds) goto.append(new Option(id, id));
+  // A goto naming a scene that no longer exists stays visible, so it can be seen and pointed elsewhere.
+  if (!nodeIds.includes(current)) goto.append(new Option(`${current} (missing)`, current));
+  goto.value = current;
+  goto.addEventListener("change", () => structural((open) => ({ edit: setGoto(open.document, gotoAt, goto.value) })));
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Remove choice";
+  remove.dataset.removeChoice = String(index);
+  remove.addEventListener("click", () => structural((open) => ({ edit: removeChoice(open, nodeId, index) })));
+  wrapper.append(caption, goto, remove);
+  return wrapper;
+}
+
 function showFindings(result: CheckResult): void {
-  const { errors, warnings } = countBySeverity(result.findings);
-  show("opened", `${campaign?.path ?? ""}: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`, result.findings);
+  const shown = displayed(result.findings);
+  const { errors, warnings } = countBySeverity(shown);
+  show("opened", `${campaign?.path ?? ""}: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`, shown);
   updateTitle();
   renderPlaytest();
 }
@@ -405,6 +556,11 @@ function readResultForm(pending: PendingResult): Record<string, string | boolean
 
 function updateTitle(): void {
   document.title = windowTitle({ path: campaign?.path ?? null, dirty: campaign?.dirty ?? false, findings: currentFindings });
+}
+
+/** The findings to list: the check's, and the layout warning while it stands. */
+function displayed(findings: readonly Finding[]): readonly Finding[] {
+  return layoutWarning === null ? findings : [...findings, layoutWarning];
 }
 
 function show(state: string, message: string, findings: readonly Finding[]): void {
