@@ -32,8 +32,9 @@ All three tools, built one at a time, in this order:
 
 1. **The visual editor.** It covers all three engine kinds from the start: `story-graph`,
    `simulation` and `world-graph`. It shows a graph where the content is a graph (story-graph
-   nodes, world-graph locations, simulation event chains). It uses structured forms for
-   simulation's definition tables (jobs, courses, housing, items, events, NPCs and the rest).
+   nodes, simulation event chains) and a map where the content is a map (world-graph's tile
+   grids and what stands on them). It uses structured forms for simulation's definition tables
+   (jobs, courses, housing, items, events, NPCs and the rest).
 2. **Balancing tools**, built on the editor's model.
 3. **The AI authoring assistant**, built on the editor's model.
 

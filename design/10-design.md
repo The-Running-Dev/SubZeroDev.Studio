@@ -24,6 +24,11 @@ Agreed on 2026-12-12, before any approach was chosen:
 6. The brief's Definition of done, Non-goals and Lifespan headings are still template
    placeholders. Its "Assumed" lines stand in for them: the two editor criteria, maintained for
    years, and no hosted authoring, accounts or cloud storage.
+7. Added on 2026-12-13, when S11 was redesigned: the world-graph kind is the engine's tile-based
+   management simulation as shipped, not a graph of places. A world campaign has maps (tile
+   grids with terrain, zones, spawn points, exits and a topology) and scenarios (which map, and
+   what stands on it at the start). Guests and staff move during ticks; the player never moves.
+   Studio edits it as it is and asks the engine for no change.
 
 ## Approach
 
@@ -74,13 +79,25 @@ to a key deletes the key in the same edit.
 
 **Projections.** These are derived and rebuilt from the document on every revision; they are
 never stored.
-- Graph views: story-graph nodes and their transitions; world-graph locations and their
-  connections; simulation event chains and their steps.
+- Graph views: story-graph nodes and their transitions; simulation event chains and their steps.
+- Map views, for world-graph: one per scenario, showing the scenario's map with what the scenario
+  places on it, and one for each map no scenario uses, showing the map alone. A map view holds:
+  - from the map: its size, each cell's terrain (the default, or the cell's override), the
+    topology (orthogonal, or explicit with its directed edges, each with a cost and whether it
+    is allowed), the zones with their cells, service radius and capacity, the spawn points and
+    the exits;
+  - from the scenario: its starting building placements and scenery placements, each with its
+    definition, cell, rotation and, for a building, whether it starts open, and the footprint
+    its definition gives;
+  - which scenarios use the map.
+  A map can be shared by several scenarios, so a change to its terrain, zones, spawns, exits or
+  topology shows in every scenario that uses it; placements belong to one scenario.
 - Table views: each simulation definition table (jobs, courses, housing, items, events, NPCs and
   the rest), its rows and columns taken from the schema.
 
 **Layout** (*persisted*: a sidecar file next to the campaign, `<stem>.studio.json`). Graph node
-positions, by graph and node id. The engine never reads it. It is optional: when it is missing,
+positions, by graph and node id. Map views need none: a cell's place is its coordinates in the
+document. The engine never reads it. It is optional: when it is missing,
 unreadable or names a node that no longer exists, Studio lays the graph out automatically and
 carries on.
 
@@ -95,6 +112,10 @@ result its host reports, such as an encounter the engine does not run, the autho
 edit after the playtest starts marks it *stale*; it keeps running on the old revision until the
 author restarts it. It is never persisted.
 
+**Map selection.** Per window, never persisted: which map view is shown. It opens on the
+scenario named by `startScenarioId`. Choosing another scenario changes only what is shown; it is
+not an edit and never changes `startScenarioId`.
+
 **Recovery copy** (*persisted*: under the app's user-data folder). The current document of a
 dirty window, written at most every 30 seconds. It is deleted on save, and on closing with
 "discard". On start, a recovery copy newer than its campaign file is offered for restore.
@@ -106,8 +127,8 @@ needed to open a campaign.
 
 | Module | Runs in | Owns | Depends on | Exposes |
 |---|---|---|---|---|
-| `document` | each window | The open campaign: document, history, revisions, edits, key allocation, projections | the engine package's types only (type imports) | `OpenCampaign`, `applyEdit`, `undo`, `redo`, projections |
-| `ui` | each window | Views: graph canvas, forms, findings panel, playtest pane, menus' window side | `document`, `bridge` types | nothing; it is the top |
+| `document` | each window | The open campaign: document, history, revisions, edits (story, map and placement edits included), key allocation, projections | the engine package's types only (type imports) | `OpenCampaign`, `applyEdit`, `undo`, `redo`, projections |
+| `ui` | each window | Views: graph canvas, map editor, forms, findings panel, playtest pane, menus' window side | `document`, `bridge` types | nothing; it is the top |
 | `bridge` | preload and main | The only channel between a window and the main process: typed requests, replies and events | nothing | `StudioApi` (window side), the channel definitions (main side) |
 | `files` | main | Reading and writing campaign, layout, recovery and settings files; watching the open file | Node's file system | `openCampaignFile`, `saveCampaignFile`, `findIncludedCampaigns`, layout, recovery and settings functions |
 | `engine-host` | its own background process | Running checks and playtests | the engine package, the JSON Schema validator, the vendored campaign schema | `check`, `startPlaytest`, `playtestAct`, `playtestReport`, `stopPlaytest` |
@@ -155,6 +176,31 @@ dragging it onto the window.
 4. The findings come back tagged with the revision. The window shows them only if that revision
    is still current. Each finding with a location links to its node, row or field.
 
+**Editing a world's map.** The author opens a world campaign; the map editor shows the start
+scenario's map view, and a selector lists every scenario and every map no scenario uses.
+1. Choosing a scenario shows its map view. Nothing in the document changes.
+2. The author works on the grid with one tool at a time:
+   - place, move, rotate or remove a starting building or scenery item, choosing its definition
+     from those the campaign already has; set whether a building starts open;
+   - paint terrain onto cells, choosing from the campaign's terrain definitions; painting a cell
+     with the map's default terrain removes its override;
+   - add or remove a spawn point or an exit;
+   - add a zone and paint its cells, set its name, description, service radius and capacity, or
+     remove it;
+   - on an explicit map, draw a directed edge between two cells, set its cost and whether it is
+     allowed, or remove it; switch a map between orthogonal and explicit topology.
+3. Each change is one `Edit` (see *Editing and checking*). A zone's name and description get
+   allocated keys and `strings` entries in the same edit. A change to a shared map names, before
+   it is made, the other scenarios it reaches.
+4. Studio checks nothing about the layout itself. Overlaps, placement rules, limits, reachable
+   exits and walkability are the engine's to judge, and they come back as findings. A finding
+   located inside a map or a placement opens a map view that shows it, with its cell selected: the
+   current view if it does, else the first in document order.
+
+Switching a map to explicit starts it with no edges, so every move is blocked until the author
+draws them. Studio does not derive edges, because how the engine costs an orthogonal step is the
+engine's rule. Switching back to orthogonal removes the edges in the same undoable edit.
+
 **Saving.** The author saves.
 1. `shell` asks `files` to write the current document. If the file's digest on disk no longer
    matches `diskDigest`, the author chooses first: overwrite it, or reload the version on disk
@@ -173,7 +219,9 @@ no errors.
    (`fromPortable`), then calls `createPlaytest` with all of them and starts a session through its
    `TextClient`.
 2. The playtest pane shows the scene and its actions. Choosing an action calls `submitAction`,
-   and the new scene comes back. When the game waits on a result its host reports, the pane also
+   and the new scene comes back. A world-graph playtest also has an "Advance 1 tick" control,
+   which submits `advance_ticks` with one tick. The world's other actions take parameters that
+   the pane does not ask for yet; choosing one shows the engine's refusal. When the game waits on a result its host reports, the pane also
    shows a form for the values the `PendingResult` declares; sending it calls `reportResult`.
 3. An edit marks the playtest stale. Restarting it begins a new playtest from the current
    revision.
@@ -230,6 +278,7 @@ campaign of each kind for the "open, edit, save, play" criterion.
 | Save | File changed outside Studio | Digest compare before writing | Asks: overwrite, or reload from disk | The choice | Depends on the choice; nothing until chosen |
 | Watch | File changed outside Studio while clean | File watcher | Reloads it; history cleared | A notice | The new file's content |
 | Watch | File changed outside Studio while dirty | File watcher | Nothing until save, which asks as above | A banner | Unchanged |
+| Map view | A scenario names a map that is not there, or a placement names a definition that is not there | Building the projection | The scenario is listed with no grid; the placement is drawn on its cell, one cell wide, marked unknown | The engine's finding for it | Document unchanged |
 | Playtest | `createPlaytest` refuses | `ok: false` | No playtest | Its errors as findings | Nothing |
 | Playtest | An action throws | Exception | Playtest ends | The error and the action that caused it | Nothing |
 | App | Studio crashes or is killed | Recovery copy on next start | Offers to restore | "Restore unsaved changes to <file>?" | Recovery copy until restored or discarded |
@@ -293,10 +342,31 @@ author asking, except the single automatic restart of `engine-host`.
 8. **Saving an invalid campaign.** Chosen: allowed, and shown as not passing.
    - Rejected: refusing the save. Authors would lose work in progress, or keep it only in a
      recovery copy.
+9. **How a world is edited** (2026-12-13). Chosen: the full map editor in one slice, over a second
+   world fixture with two scenarios sharing an explicit map with zones: placements, terrain,
+   spawns, exits, zones and explicit edges, picking only definitions the campaign already has.
+   - Rejected: placements only, with the other layers in a later slice. Smaller, but the first
+     world editor an author meets could not paint a path or mark a zone, and the preservation
+     tests for explicit topology would wait for a fixture the slice did not need.
+   - Rejected: forms only, after the simulation forms. Maps and scenarios would be rows and
+     coordinates typed by hand, which hides the layout the author is building.
+   - Rejected: a graph of places, as first planned. The engine's world kind has no places,
+     connections or player movement to project.
+10. **Editing world definitions** (terrain, buildings, scenery, needs, products and the rest).
+    Chosen: a later slice, reusing the simulation tables' schema-generated forms, with controls
+    for nested conditions, effects and placement rules.
+    - Rejected: inside the map editor's slice. It would double the slice, and the forms would be
+      built before the simulation slice proves the generator.
+11. **Deriving edges when a map turns explicit.** Chosen: an explicit map starts with no edges.
+    - Rejected: generating an edge for each orthogonal step. Its cost would be Studio's guess at
+      the engine's movement rule, which premise 3 forbids.
 
 ## Open questions
 
-None. The four left open when this design merged were answered on 2026-12-12 and are recorded in
+The playtest pane's parameter forms for the world's other actions (build, hire, set a price and
+the rest) are not designed here. The "Advance 1 tick" control is all S11 needs.
+
+Nothing else is open. The four left open when this design merged were answered on 2026-12-12 and are recorded in
 [the decision log](90-decisions.md): the platforms and signing (*Distribution*), included
 campaigns found in the same folder (*Control flow*), and a conversion script per campaign
 repository.

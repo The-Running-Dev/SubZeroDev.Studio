@@ -4,6 +4,16 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-13 — S11 is redesigned as a map editor for the engine's tile-based world kind, and world definition forms become S14
+
+Context: S11 was written for a world kind of places joined by connections, with a playtest that moves along them. Engine 0.19.0's `world-graph` kind has none of that: it is a tile-grid management simulation with maps (terrain, zones, spawns, exits, orthogonal or explicit directed edges) and scenarios (which map, and the buildings and scenery that start on it). Its actions are building, staffing, pricing and `advance_ticks`; nobody moves the player. The brief, design, contract (`GraphKind` held `"world"`) and slices all carried the wrong model. The MVP world fixture has one terrain, no scenery definitions and one scenario, so it cannot exercise most layout controls.
+
+Chosen: Studio edits the world kind as shipped, with no engine change. The design gains derived map views, one per scenario plus one per unused map; the scenario shown is per-window state that never touches `startScenarioId`. The contract drops `"world"` from `GraphKind` and adds `maps` and edit builders for placements, terrain, spawns, exits, zones, explicit edges and topology, with invariants 17–20. A map shared by scenarios names them before it changes. Studio validates nothing about the layout; the engine's findings judge it. An explicit map starts with no edges rather than edges derived by Studio. The playtest gains "Advance 1 tick" (`advance_ticks`, one tick) through the existing `playtestAct` parameters. S11 becomes the full layout editor over a second, Studio-built layout fixture. Adding definitions, and creating or resizing maps and scenarios, go to a new S14 that reuses S12's schema-generated forms.
+
+Rejected: placements only in S11, with the other layers in a new slice, because the first world editor could not paint a path or a zone and the explicit-topology preservation tests would wait. Forms only, after S12, because maps would become coordinates typed into rows. Keeping a graph of places, because the engine has no places, connections or movement. Asking the engine for a place-and-path kind, because Studio edits the engine as shipped. Deriving edges when a map turns explicit, because their cost would be Studio's guess at the engine's movement rule.
+
+---
+
 ### 2026-12-13 — S10: Studio keeps one window; a second launch hands its path to the first, and S10.3 is met in that one window
 
 Context: Invariant 14 and S10.3 read as one window per file: opening a path another window holds focuses that window. Studio has had one window since S1, and the author chose to keep it so.

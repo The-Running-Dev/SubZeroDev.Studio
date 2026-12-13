@@ -41,6 +41,17 @@ Each one names the module that keeps it, and each can be checked by an assertion
 16. **Includes come from the campaign's folder.** Every included campaign passed to `engine-host`
     is a file in the same folder as the including campaign whose `campaign.id` and
     `campaign.version` equal the include's `ref`; at most one file matches each `ref`. — `files`
+17. **Untouched layout is kept.** A map or placement edit changes only the entries it names and
+    the `strings` entries of their keys. Every other value under the campaign's `maps` and
+    `scenarios`, including an explicit map's edges and their order, is deep-equal before and
+    after. A map's `topology.kind` changes only through `setTopology`. — `document`
+18. **Map views are derived.** `maps(document)` depends on the document alone. Studio persists no
+    map state, and the layout sidecar holds no map entries. — `document`
+19. **Viewing is not editing.** Choosing a scenario or a map view makes no `Edit`, and leaves
+    `startScenarioId`, `revision` and `dirty` as they were. — `ui`
+20. **Studio offers what exists.** The map editor builds a map or placement edit only with
+    definition and terrain ids that the current document defines. No map or placement edit adds
+    a terrain, building or scenery definition. — `ui`
 
 ## Public surface
 
@@ -84,7 +95,7 @@ function markSaved(campaign: OpenCampaign, path: string, diskDigest: string): Op
 function allocateKey(document: PortableCampaign, entityId: string, field: string): LocKey;
 function setText(document: PortableCampaign, at: string, text: string): Edit;
 
-type GraphKind = "story" | "world" | "event-chain";
+type GraphKind = "story" | "event-chain";
 interface GraphNode { readonly id: string; readonly label: string; readonly at: string }
 interface GraphEdge { readonly from: string; readonly to: string; readonly label: string; readonly at: string }
 interface GraphProjection {
@@ -105,6 +116,100 @@ function locate(document: PortableCampaign, enginePath: string): Location | null
 ```
 
 `at` and `Location.pointer` are JSON Pointers into the document.
+
+World-graph maps and their edits:
+
+```ts
+interface Cell { readonly x: number; readonly y: number }
+type Rotation = 0 | 90 | 180 | 270;
+type PlacementLayer = "building" | "scenery";
+
+interface MapEdgeView {
+  readonly from: Cell;
+  readonly to: Cell;
+  readonly edgeCost: number;
+  readonly allowed: boolean;
+  readonly at: string;
+}
+interface ZoneView {
+  readonly id: string;
+  readonly name: string;                  // the text of the zone's name key
+  readonly cells: readonly Cell[];
+  readonly serviceRadius: number;
+  readonly maxOccupancy: number | null;
+  readonly at: string;
+}
+interface PlacementView {
+  readonly layer: PlacementLayer;
+  readonly definitionId: string;
+  readonly cell: Cell;
+  readonly rotation: Rotation;
+  readonly open: boolean | null;          // null for scenery
+  readonly footprint: { readonly width: number; readonly height: number } | null; // null: no such definition
+  readonly at: string;
+}
+interface MapProjection {
+  readonly mapId: string;
+  readonly scenarioId: string | null;     // null: a map no scenario uses
+  readonly at: string;                    // the map
+  readonly scenarioAt: string | null;
+  readonly width: number;
+  readonly height: number;
+  readonly defaultTerrainId: string;
+  readonly terrain: readonly (readonly string[])[]; // [y][x]: the cell's override, else the default
+  readonly topology: "orthogonal_grid" | "explicit";
+  readonly edges: readonly MapEdgeView[]; // empty for orthogonal_grid
+  readonly zones: readonly ZoneView[];
+  readonly spawnPoints: readonly Cell[];
+  readonly exits: readonly Cell[];
+  readonly placements: readonly PlacementView[]; // empty when scenarioId is null
+  readonly sharedBy: readonly string[];   // every scenario whose mapId is this map, in document order
+}
+
+function maps(document: PortableCampaign): readonly MapProjection[];
+
+function placeItem(document: PortableCampaign, scenarioId: string, layer: PlacementLayer,
+  definitionId: string, cell: Cell, rotation: Rotation, open: boolean): Edit;
+function moveItem(document: PortableCampaign, at: string, cell: Cell, rotation: Rotation): Edit;
+function setItemOpen(document: PortableCampaign, at: string, open: boolean): Edit;
+function removeItem(document: PortableCampaign, at: string): Edit;
+
+function paintTerrain(document: PortableCampaign, mapId: string, cells: readonly Cell[], terrainId: string): Edit;
+function toggleSpawn(document: PortableCampaign, mapId: string, cell: Cell): Edit;
+function toggleExit(document: PortableCampaign, mapId: string, cell: Cell): Edit;
+
+function addZone(document: PortableCampaign, mapId: string, zoneId: string, name: string, cells: readonly Cell[]): Edit;
+function setZone(document: PortableCampaign, at: string, change: {
+  readonly cells?: readonly Cell[];
+  readonly serviceRadius?: number;
+  readonly maxOccupancy?: number | null;
+}): Edit;
+function removeZone(campaign: OpenCampaign, at: string): Edit;
+
+function addEdge(document: PortableCampaign, mapId: string, from: Cell, to: Cell, edgeCost: number, allowed: boolean): Edit;
+function setEdge(document: PortableCampaign, at: string, change: {
+  readonly edgeCost?: number;
+  readonly allowed?: boolean;
+}): Edit;
+function removeEdge(document: PortableCampaign, at: string): Edit;
+function setTopology(document: PortableCampaign, mapId: string, kind: "orthogonal_grid" | "explicit"): Edit;
+```
+
+`maps` returns one projection per scenario, in document order, then one per map no scenario
+uses, in document order. It is empty for every kind but `world-graph`.
+
+- `open` is written only for the building layer; `placeItem` ignores it for scenery.
+- `paintTerrain` with the map's `defaultTerrainId` removes the cells' overrides; with any other
+  id it replaces a cell's override in place or appends a new one.
+- `toggleSpawn` and `toggleExit` remove the cell when it is listed and append it when it is not.
+- `addZone` allocates `<campaign id>.<zone id>.name` and `.description` (invariant 7) and starts
+  the zone with a service radius of 0 and no capacity limit. A zone's name and description change
+  through `setText`. `removeZone` removes the keys Studio allocated, as `removeScene` does.
+- `setTopology` to `explicit` writes an empty edge list; to `orthogonal_grid` it drops the
+  edges. Either way it is one edit, so undo restores the edges exactly.
+- None of these checks a placement, a terrain or an edge against the engine's rules (invariant
+  11). A map, scenario or pointer that is not in the document gives an `Edit` whose application
+  returns `path-not-found`.
 
 ### Shared result and finding types
 
@@ -214,6 +319,9 @@ interface PlaytestView {
 author stands in for the host that would run an encounter. `TextClient` has no call for a report,
 so after one `text` is its rendering of the scene (`getScene`); after an action it is its
 rendering of the action's result (`submitAction`).
+
+A world-graph playtest advances with `playtestAct("advance_ticks", { ticks: 1 })`. No bridge or
+host member is added for it.
 
 `check` takes `unknown` because it is also the schema check that decides whether a file opens.
 `included` is empty for every campaign without `includes`; `shell` fills it from
