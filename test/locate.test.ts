@@ -84,6 +84,15 @@ describe("locate", () => {
     expect(locate(document, "road-arrive")).toEqual(story("road-arrive", "/campaign/content/nodes/road-arrive"));
   });
 
+  it("names a story node whose id has a dot in it, and escapes one with a slash", () => {
+    const document = readHollowMoon() as unknown as PortableCampaign;
+    const nodes = (document.campaign.content as unknown as { nodes: Record<string, unknown> }).nodes;
+    nodes["act.two"] = nodes["fallen"];
+    nodes["act/three"] = nodes["fallen"];
+    expect(locate(document, "act.two")).toEqual(story("act.two", "/campaign/content/nodes/act.two"));
+    expect(locate(document, "act/three")).toEqual(story("act/three", "/campaign/content/nodes/act~1three"));
+  });
+
   it("gives no location for a path that names nothing", () => {
     const document = readHollowMoon() as unknown as PortableCampaign;
     expect(locate(document, "")).toBeNull();

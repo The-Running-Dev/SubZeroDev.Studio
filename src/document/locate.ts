@@ -21,6 +21,10 @@ export function locate(document: PortableCampaign, enginePath: string): Location
 
   const steps = enginePath.split(".");
   if (document.campaign.kindId === "story-graph") {
+    // A node id may itself hold a dot, so the whole path is tried as one before it is split.
+    if (Object.hasOwn(objectAt(objectAt(document.campaign.content)["nodes"]), enginePath)) {
+      return at(document, pointerOf(NODES_POINTER, [enginePath]));
+    }
     const found = storyPath(document, steps);
     if (found !== null) return found;
   }
