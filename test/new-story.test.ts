@@ -76,6 +76,15 @@ describe("adding an ending", () => {
     expect(newEndingId(added.document)).toBe("ending-2");
   });
 
+  it("skips an id another ending already uses as its ending id, so no two endings share one", () => {
+    const campaign = newStoryGraphCampaign("first", "First");
+    const nodes = (campaign.document.campaign.content as unknown as { nodes: Record<string, Record<string, unknown>> }).nodes;
+    const document = structuredClone(campaign.document);
+    const copied = (document.campaign.content as unknown as { nodes: Record<string, Record<string, unknown>> }).nodes;
+    copied["finale"] = { ...nodes["end"], id: "finale", endingId: "ending" };
+    expect(newEndingId(document)).toBe("ending-2");
+  });
+
   it("is an unreachable ending until a choice goes to it, which the reachability stage reports as an error", () => {
     const campaign = newStoryGraphCampaign("first", "First");
     const added = applied(campaign, addEnding(campaign.document, "ending"));

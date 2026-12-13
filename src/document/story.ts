@@ -28,11 +28,18 @@ export function addScene(document: PortableCampaign, nodeId: string): Edit {
   };
 }
 
-/** The first of `ending`, `ending-2`, `ending-3`… that no node has. */
+/**
+ * The first of `ending`, `ending-2`, `ending-3`… that no node has as its id or its ending id: the new
+ * ending's ending id is its node id, and an opened campaign's endings may use ids of that form.
+ */
 export function newEndingId(document: PortableCampaign): string {
   const nodes = nodesOf(document);
-  if (!Object.hasOwn(nodes, "ending")) return "ending";
-  for (let suffix = 2; ; suffix++) if (!Object.hasOwn(nodes, `ending-${suffix}`)) return `ending-${suffix}`;
+  const taken = new Set(Object.keys(nodes));
+  for (const node of Object.values(nodes))
+    if (typeof node === "object" && node !== null && "endingId" in node && typeof node.endingId === "string")
+      taken.add(node.endingId);
+  if (!taken.has("ending")) return "ending";
+  for (let suffix = 2; ; suffix++) if (!taken.has(`ending-${suffix}`)) return `ending-${suffix}`;
 }
 
 /**

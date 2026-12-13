@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.ui.json && tsc --noEmit -p tsconfig.test.json",
     "check:schema": "node scripts/check-schema-version.ts",
     "start": "npm run build && electron .",
-    "test": "npm run build && npm run check:schema && vitest run --exclude \"test/e2e/**\" && vitest run test/e2e",
+    "test": "npm run build && npm run check:schema && vitest run --exclude \"test/e2e/**\" && vitest run test/e2e --no-file-parallelism",
     "package": "npm run build && electron-builder --publish never",
     "smoke:packaged": "node scripts/smoke-packaged.ts"
   },

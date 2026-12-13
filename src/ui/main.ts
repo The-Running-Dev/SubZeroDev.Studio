@@ -223,6 +223,8 @@ function startNewStory(id: string, title: string): void {
   selected = null;
   endPlaytest("");
   void window.studio.stopPlaytest();
+  // The last campaign's findings point at its scenes; they go now, not when the first check answers.
+  show("checking", "", []);
   buildEditor(campaign);
   changed(campaign);
 }
