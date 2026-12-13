@@ -137,6 +137,18 @@ describe("S11.1: map projections", () => {
     expect(night?.placements[0]).toMatchObject({ definitionId: "no-such-building", footprint: null });
     expect(maps(document)[0]?.sharedBy).toEqual(["harbour-day"]);
   });
+
+  it("a placement turned 90 or 270 degrees covers its footprint with width and height swapped, as the engine places it", () => {
+    const document = worldFixture();
+    const content = document.campaign.content as unknown as { buildings: { id: string; footprint: { width: number; height: number } }[] };
+    content.buildings.find((building) => building.id === "stall")!.footprint = { width: 2, height: 1 };
+    const footprints = ([0, 90, 180, 270] as const).map((rotation) => {
+      const campaign = opened(document);
+      const placed = applied(campaign, placeItem(campaign.document, "opening", "building", "stall", { x: 3, y: 0 }, rotation, true));
+      return maps(placed.document)[0]?.placements[1]?.footprint;
+    });
+    expect(footprints).toEqual([{ width: 2, height: 1 }, { width: 1, height: 2 }, { width: 2, height: 1 }, { width: 1, height: 2 }]);
+  });
 });
 
 describe("S11.3: placing a building", () => {

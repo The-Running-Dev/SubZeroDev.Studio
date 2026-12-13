@@ -60,6 +60,20 @@ describe("a world's map in the window (S11.2, S11.6)", () => {
       await window.waitForSelector('#map-canvas rect[data-x="3"][data-y="0"][data-terrain="water"]');
       expect(await window.getAttribute("body", "data-revision")).toBe(String(Number(revision) + 1));
       expect(await window.title()).toMatch(/^●/);
+
+      // Painting what is already there is no edit, so nothing is held.
+      await cell(window, 3, 0).click();
+      await window.waitForTimeout(200);
+      expect(await window.isHidden("#map-shared")).toBe(true);
+      expect(await window.getAttribute("body", "data-revision")).toBe(String(Number(revision) + 1));
+
+      // A held change was made against a revision; undoing past it drops it.
+      await cell(window, 2, 0).click();
+      await window.waitForSelector("#map-shared:not([hidden])");
+      await choose(app, "undo");
+      await window.waitForSelector("#map-shared", { state: "hidden" });
+      expect(await window.getAttribute("body", "data-revision")).toBe(revision);
+      expect(await cell(window, 2, 0).getAttribute("data-terrain")).not.toBe("water");
     } finally {
       await app.close();
     }
@@ -199,10 +213,11 @@ async function choose(app: ElectronApplication, command: string): Promise<void> 
   }, command);
 }
 
-/** What the open and save dialogs answer. */
+/** What the open and save dialogs answer, and Discard for the close prompt a window with unsaved changes shows. */
 async function dialogs(app: ElectronApplication, path: string): Promise<void> {
   await app.evaluate(({ dialog }, chosen) => {
     dialog.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath: chosen })) as typeof dialog.showSaveDialog;
     dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [chosen] })) as typeof dialog.showOpenDialog;
+    dialog.showMessageBoxSync = (() => 0) as unknown as typeof dialog.showMessageBoxSync;
   }, path);
 }

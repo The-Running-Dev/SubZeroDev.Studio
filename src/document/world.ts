@@ -309,12 +309,18 @@ function placementsOf(document: PortableCampaign, scenario: Scenario, scenarioAt
         cell: { x: Number(placement.x), y: Number(placement.y) },
         rotation: Number(placement.rotation) as Rotation,
         open: layer === "building" ? placement.open === true : null,
-        footprint: known.get(placement.definitionId) ?? null,
+        footprint: rotated(known.get(placement.definitionId), Number(placement.rotation)),
         at: `${scenarioAt}/${listOf(layer)}/${i}`,
       }),
     ) ?? [];
   };
   return [...view("building"), ...view("scenery")];
+}
+
+/** The cells a placement covers: the engine swaps a footprint's width and height at 90 and 270 degrees. */
+function rotated(footprint: { width: number; height: number } | undefined, rotation: number): { width: number; height: number } | null {
+  if (footprint === undefined) return null;
+  return rotation === 90 || rotation === 270 ? { width: footprint.height, height: footprint.width } : footprint;
 }
 
 function toggleCell(document: PortableCampaign, mapId: string, list: "spawnPoints" | "exits", what: string, cell: Cell): Edit {

@@ -196,6 +196,7 @@ mapViewSelect.addEventListener("change", () => {
 mapTool.addEventListener("change", () => {
   edgeFrom = null;
   moving = null;
+  dropHeldEdit();
   renderMap();
 });
 mapTopology.addEventListener("click", () => {
@@ -210,8 +211,10 @@ element<HTMLButtonElement>("map-shared-apply").addEventListener("click", () => {
   if (make !== null) structural(make);
 });
 element<HTMLButtonElement>("map-shared-cancel").addEventListener("click", () => {
-  heldMapEdit = null;
-  mapShared.hidden = true;
+  dropHeldEdit();
+  // A zone's text field may show what was typed; it goes back to the document's.
+  detailsShape = "";
+  renderMap();
 });
 startButton.addEventListener("click", () => void startPlaytest());
 stopButton.addEventListener("click", () => void stopPlaytest());
@@ -434,14 +437,23 @@ function structural(make: (open: OpenCampaign) => { readonly edit: Edit; readonl
     show("rejected", `Studio could not change ${applied.error.path}: ${applied.error.kind}`, displayed(currentFindings ?? []));
     return;
   }
+  // An edit that changes nothing is no step to undo, and nothing to mark unsaved.
+  if (unchanged(campaign, applied.value)) return;
   changed(applied.value);
   then?.();
+}
+
+function unchanged(before: OpenCampaign, after: OpenCampaign): boolean {
+  return JSON.stringify(before.document) === JSON.stringify(after.document);
 }
 
 /** The campaign moved to another revision: show it, and check it once the edits stop. */
 function changed(next: OpenCampaign): void {
   campaign = next;
   currentFindings = null;
+  // A held map edit and a picked-up placement were made against the revision that just went.
+  dropHeldEdit();
+  moving = null;
   if (shapeOf(next) !== shape) buildEditor(next);
   else {
     for (const [at, field] of fields) {
@@ -1047,10 +1059,22 @@ function mapEdit(make: (open: OpenCampaign) => { readonly edit: Edit; readonly t
     structural(make);
     return;
   }
+  if (saving) {
+    afterSave.push(() => mapEdit(make));
+    return;
+  }
+  if (campaign === null) return;
+  const trial = applyEdit(campaign, make(campaign).edit);
+  if (trial.ok && unchanged(campaign, trial.value)) return;
   heldMapEdit = make;
   mapSharedMessage.textContent = `This changes map ${mapView?.mapId ?? ""}, which ${others.join(", ")} also ${others.length === 1 ? "uses" : "use"}.`;
   mapShared.dataset.scenarios = others.join(" ");
   mapShared.hidden = false;
+}
+
+function dropHeldEdit(): void {
+  heldMapEdit = null;
+  mapShared.hidden = true;
 }
 
 /** A click on a cell: what it does is the current tool's. */
@@ -1098,17 +1122,17 @@ function mapCell(cell: Cell): void {
       mapEdit((open) => ({ edit: toggleExit(open.document, view.mapId, cell) }));
       return;
     case "zone": {
-      const zone = view.zones.find((entry) => entry.at === definition);
+      // Zones are chosen by id: a position names another zone once one before it is removed.
+      const zone = view.zones.find((entry) => entry.id === definition);
       if (zone !== undefined) {
         mapEdit((open) => ({ edit: setZone(open.document, zone.at, { cells: toggledCells(zone, cell) }) }));
         return;
       }
       const zoneId = newZoneId(view);
-      const at = `${view.at}/zones/${view.zones.length}`;
       mapEdit((open) => ({
         edit: addZone(open.document, view.mapId, zoneId, zoneId, [cell]),
         then: () => {
-          mapDefinition.value = at;
+          mapDefinition.value = zoneId;
         },
       }));
       return;
@@ -1154,7 +1178,7 @@ function renderMap(): void {
     tool === "building" || tool === "scenery" || tool === "terrain"
       ? definitionIds(campaign.document, tool).map((id) => [id, id])
       : tool === "zone"
-        ? [...view.zones.map((zone): [string, string] => [zone.at, zone.name === "" ? zone.id : `${zone.id}: ${zone.name}`]), ["", "New zone"]]
+        ? [...view.zones.map((zone): [string, string] => [zone.id, zone.name === "" ? zone.id : `${zone.id}: ${zone.name}`]), ["", "New zone"]]
         : [];
   mapDefinition.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
   if (choices.some(([value]) => value === previous)) mapDefinition.value = previous;
@@ -1189,6 +1213,7 @@ function renderMapDetails(view: MapProjection): void {
     view.at,
     view.scenarioAt,
     cell,
+    cell === null ? null : view.terrain[cell.y]?.[cell.x],
     placements,
     zones.map(({ name: _name, ...zone }) => zone),
     edges,
@@ -1233,7 +1258,8 @@ function renderMapDetails(view: MapProjection): void {
       const input = document.createElement("input");
       input.dataset.at = at;
       input.value = campaign === null ? "" : textAt(campaign.document, at);
-      input.addEventListener("input", () => edited(at, input.value));
+      // The zone's text is the map's: on a shared map it waits for Apply like any other map change.
+      input.addEventListener("change", () => mapEdit((open) => ({ edit: setText(open.document, at, input.value) })));
       mapFields.set(at, input);
       set.append(labelled(caption, input));
     }
