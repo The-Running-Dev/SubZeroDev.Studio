@@ -1,5 +1,5 @@
-// S12.4, S12.5 and S15.5: a Playwright script starts the built application under Electron and edits the simulation
-// fixture's rows in the forms the schema generates. The native file dialogs are the one thing replaced. Needs a
+// S12.4, S12.5, S15 and S14: a Playwright script starts the built application under Electron and edits the simulation
+// and layout fixtures' rows in the forms the schema generates. The native file dialogs are the one thing replaced. Needs a
 // build: `npm test` builds first.
 import { copyFileSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -10,7 +10,7 @@ import { _electron, type ElectronApplication, type Page } from "playwright-core"
 import { buildValidatedContentRegistry, digestPortableCampaign, fromPortable, type PortableCampaign } from "@the-running-dev/game-engine";
 import { checkDocument, ENGINE_KINDS } from "../../src/engine-host/check.ts";
 import { loadCampaignSchema } from "../../src/engine-host/schema.ts";
-import { simulationFixture } from "../fixtures.ts";
+import { layoutFixture, simulationFixture } from "../fixtures.ts";
 import { writeFiles } from "../support.ts";
 
 const electron = createRequire(import.meta.url)("electron") as string;
@@ -193,6 +193,101 @@ describe("a simulation's nested values in the window (S15)", () => {
       { type: "skill", condition: { all: [{ not: { field: "", operator: "equals" } }] }, failureCode: "", messageKey: "studio-simulation-fixture.housing-free.message" },
     ]);
     expect((file.campaign.content as unknown as { jobs: unknown[] }).jobs).toEqual([]);
+  });
+});
+
+describe("a world's definitions in the window (S14.1–S14.3)", () => {
+  it("adds definitions the map tools offer at once, makes a map and a scenario the start, and the saved file builds", { timeout: 240_000 }, async () => {
+    const folder = writeFiles({ "layout.campaign.json": JSON.stringify(layoutFixture(), null, 2) });
+    const path = join(folder, "layout.campaign.json");
+    const map = "/campaign/content/maps/2";
+    const scenario = "/campaign/content/scenarios/2";
+    const app = await launch();
+    try {
+      const window = await open(app, path);
+      const step = async (action: () => Promise<unknown>): Promise<void> => {
+        const before = await window.getAttribute("body", "data-revision");
+        await action();
+        await window.waitForFunction((at) => document.body.dataset["revision"] !== at, before);
+      };
+      const field = (form: string, at: string): string => `${form} input[data-at="${at}"]`;
+      const text = (at: string, value: string, form = "#row-form"): Promise<void> => step(() => window.fill(field(form, at), value));
+      const number = (at: string, value: number): Promise<void> =>
+        step(async () => {
+          await window.fill(field("#row-form", at), String(value));
+          await window.dispatchEvent(field("#row-form", at), "change");
+        });
+      const addItem = (at: string): Promise<void> => step(() => window.click(`#row-form [data-action="add-item"][data-for="${at}"]`));
+      const table = async (tableId: string): Promise<void> => {
+        await window.selectOption("#table-list", tableId);
+        await window.waitForSelector(`#tables[data-table="${tableId}"]`);
+      };
+
+      // S14.1 in the window: every world table.
+      expect(await window.locator("#table-list option").count()).toBe(17);
+
+      // S14.2: a definition added in a form is offered at once by the map tool that places it.
+      for (const [tableId, tool] of [["terrain", "terrain"], ["buildings", "building"], ["scenery", "scenery"]] as const) {
+        await table(tableId);
+        await step(() => window.click("#row-add"));
+        await window.waitForSelector(`#tables[data-table="${tableId}"][data-row="${tableId}-1"]`);
+        await window.selectOption("#map-tool", tool);
+        expect(await window.locator("#map-definition option").evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value))).toContain(`${tableId}-1`);
+      }
+      await window.selectOption("#map-tool", "select");
+      // Blank, they are not yet definitions the engine accepts: taken back, one undo step each.
+      for (let undone = 0; undone < 3; undone += 1) await step(() => choose(app, "undo"));
+      await window.selectOption("#map-tool", "terrain");
+      expect(await window.locator('#map-definition option[value="terrain-1"]').count()).toBe(0);
+      await window.selectOption("#map-tool", "select");
+
+      // S14.3: a map made and resized, a scenario on it, made the start.
+      await table("maps");
+      await step(() => window.click("#row-add"));
+      await window.waitForSelector('#tables[data-table="maps"][data-row="maps-1"]');
+      await number(`${map}/width`, 3);
+      await number(`${map}/height`, 2);
+      await text(`${map}/defaultTerrainId`, "grass");
+      await addItem(`${map}/spawnPoints`);
+      await addItem(`${map}/exits`);
+      await number(`${map}/width`, 5);
+      await number(`${map}/height`, 4);
+      await number(`${map}/exits/0/x`, 4);
+      await number(`${map}/exits/0/y`, 3);
+
+      await table("scenarios");
+      await step(() => window.click("#row-add"));
+      await window.waitForSelector('#tables[data-table="scenarios"][data-row="scenarios-1"]');
+      await text(`${scenario}/mapId`, "maps-1");
+      await addItem(`${scenario}/failureIds`);
+      await text(`${scenario}/failureIds/0`, "bankrupt");
+      await number(`${scenario}/timeLimitTicks`, 100);
+      await text(`${scenario}/timeLimitFailureId`, "bankrupt");
+      await number(`${scenario}/guestSpawning/everyTicks`, 5);
+      await number(`${scenario}/guestSpawning/maxActiveGuests`, 2);
+      await addItem(`${scenario}/guestSpawning/pool`);
+      await text(`${scenario}/guestSpawning/pool/0/archetypeId`, "guest");
+      await number(`${scenario}/guestSpawning/pool/0/weight`, 1);
+      await window.click("#settings > summary");
+      await text("/campaign/content/startScenarioId", "scenarios-1", "#settings-form");
+
+      await window.waitForFunction(() => document.getElementById("status")?.dataset["state"] === "opened", undefined, { timeout: 60_000 });
+      expect(await window.locator('#map-view option').allTextContents()).toContain("scenarios-1 · map maps-1");
+      await dialogs(app, path);
+      await choose(app, "save");
+      await window.waitForFunction(() => !document.title.startsWith("●"));
+    } finally {
+      await app.close();
+    }
+
+    // The saved file, reopened under Node, without Studio.
+    const file = JSON.parse(readFileSync(path, "utf8")) as PortableCampaign;
+    expect(buildValidatedContentRegistry([fromPortable(file).built], ENGINE_KINDS).errors).toEqual([]);
+    expect(checkDocument(loadCampaignSchema(), 0, file).findings.filter((found) => found.severity === "error")).toEqual([]);
+    const content = file.campaign.content as unknown as { startScenarioId: string; maps: unknown[]; scenarios: unknown[] };
+    expect(content.startScenarioId).toBe("scenarios-1");
+    expect(content.maps[2]).toMatchObject({ id: "maps-1", width: 5, height: 4, defaultTerrainId: "grass", spawnPoints: [{ x: 0, y: 0 }], exits: [{ x: 4, y: 3 }] });
+    expect(content.scenarios[2]).toMatchObject({ id: "scenarios-1", mapId: "maps-1", timeLimitTicks: 100, timeLimitFailureId: "bankrupt" });
   });
 });
 

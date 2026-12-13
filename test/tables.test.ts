@@ -7,7 +7,7 @@ import { valueAt } from "../src/document/patch.ts";
 import { CAMPAIGN_SCHEMA_URL } from "../src/engine-host/schema.ts";
 import { rowFields, setField, type FormField } from "../src/ui/table-form.ts";
 import type { PortableCampaign } from "../src/shared/contract.ts";
-import { simulationFixture, worldFixture } from "./fixtures.ts";
+import { includeFixtures, simulationFixture } from "./fixtures.ts";
 
 type Node = Record<string, unknown>;
 
@@ -49,8 +49,8 @@ describe("tables (S12.1)", () => {
     expect(rows).toMatchObject({ locations: ["home"], backgrounds: ["background-default"], scenarios: ["scenario-short"], jobs: [], eventChains: [] });
   });
 
-  it("projects no tables for another kind, and no rows where a table is not a list", () => {
-    expect(tables(worldFixture())).toEqual([]);
+  it("projects no tables for a story graph, and no rows where a table is not a list", () => {
+    expect(tables(includeFixtures().host)).toEqual([]);
     const broken = structuredClone(simulationFixture());
     (broken.campaign.content as unknown as Node).jobs = {};
     expect(tables(broken).find((table) => table.tableId === "jobs")?.rowIds).toEqual([]);
