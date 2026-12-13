@@ -316,20 +316,30 @@ button.message {
   margin-top: 16px;
 }
 
-#tables > label {
+#tables > label,
+#tables > .rows,
+#tables > .rows > label {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-#row-form label {
+#settings {
+  grid-column: 1 / -1;
+}
+
+.schema-form label {
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin-bottom: 8px;
 }
 
-#row-form textarea[readonly] {
+.schema-form fieldset fieldset {
+  margin: 4px 0 8px;
+}
+
+.schema-form textarea[readonly] {
   font-family: monospace;
   min-height: 4em;
   opacity: 0.8;

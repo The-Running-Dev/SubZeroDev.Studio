@@ -320,7 +320,7 @@ Acceptance:
 Out of scope: balancing, map backgrounds or images.
 
 ## S15 — Edit a simulation's nested fields, rows and settings
-Status: todo
+Status: done
 Delivers: An author edits a row's nested fields (requirements, schedules, conditions, choices and outcomes) in forms
           generated from the schema, adds and removes rows, and edits the campaign's top-level settings.
 Touches: `ui` (nested forms for objects, arrays, unions and recursion; the settings form), `document` (row and item

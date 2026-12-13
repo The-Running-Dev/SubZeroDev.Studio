@@ -1,4 +1,4 @@
-// S12.4 and S12.5: a Playwright script starts the built application under Electron and edits the simulation
+// S12.4, S12.5 and S15.5: a Playwright script starts the built application under Electron and edits the simulation
 // fixture's rows in the forms the schema generates. The native file dialogs are the one thing replaced. Needs a
 // build: `npm test` builds first.
 import { copyFileSync, readFileSync } from "node:fs";
@@ -38,11 +38,11 @@ describe("a simulation's tables in the window (S12.4, S12.5)", () => {
       await window.waitForTimeout(500);
       expect(digestPortableCampaign(JSON.parse(readFileSync(path, "utf8")) as PortableCampaign)).toBe(digestPortableCampaign(fixture));
 
-      // The housing row's form: plain fields editable, nested ones read-only.
+      // The housing row's form: plain fields are controls, nested ones fieldsets of their own (S15).
       await window.selectOption("#table-list", "housing");
       await window.waitForSelector('#tables[data-table="housing"][data-row="housing-free"]');
       expect(await window.inputValue(COMFORT)).toBe("50");
-      expect(await window.getAttribute('#row-form [data-field="tags"]', "readonly")).not.toBeNull();
+      expect(await window.locator('#row-form fieldset[data-field="tags"]').count()).toBe(1);
       const revision = Number(await window.getAttribute("body", "data-revision"));
 
       // S12.5: one field, one undo step.
@@ -113,6 +113,86 @@ describe("a simulation's tables in the window (S12.4, S12.5)", () => {
     expect(housing).toEqual({ ...before, comfort: 75 });
     expect(file.strings[before["nameKey"] as string]).toBe("Shared Flat");
     expect({ ...file, campaign: null, strings: null }).toEqual({ ...fixture, campaign: null, strings: null });
+  });
+});
+
+describe("a simulation's nested values in the window (S15)", () => {
+  it("adds and removes rows, nests a condition, links its finding to its field, and the saved file builds", { timeout: 240_000 }, async () => {
+    const fixture = simulationFixture();
+    const folder = writeFiles({ "sim.campaign.json": JSON.stringify(fixture, null, 2) });
+    const path = join(folder, "sim.campaign.json");
+    const requirements = "/campaign/content/housing/0/requirements";
+    const condition = `${requirements}/0/condition`;
+    const collection = `${condition}/exists/collection`;
+    const app = await launch();
+    try {
+      const window = await open(app, path);
+      // One edit: the action, then the window's next revision. A revision is a new number after an undo too.
+      const step = async (action: () => Promise<unknown>): Promise<void> => {
+        const before = await window.getAttribute("body", "data-revision");
+        await action();
+        await window.waitForFunction((at) => document.body.dataset["revision"] !== at, before);
+      };
+
+      // S15.3: Add row makes a row with a unique id and chooses it; Remove row takes it; each one undo step.
+      await window.selectOption("#table-list", "jobs");
+      await window.waitForSelector('#tables[data-table="jobs"]');
+      expect(await window.isDisabled("#row-remove")).toBe(true);
+      await step(() => window.click("#row-add"));
+      await window.waitForSelector('#tables[data-table="jobs"][data-row="jobs-1"]');
+      expect(await window.locator('#row-form fieldset[data-field="schedule"] [data-at="/campaign/content/jobs/0/schedule/weeklyTimeCost"]').count()).toBe(1);
+      await step(() => window.click("#row-add"));
+      await window.waitForSelector('#tables[data-table="jobs"][data-row="jobs-2"]');
+      await step(() => window.click("#row-remove"));
+      expect(await window.locator("#row-list option").count()).toBe(1);
+      await step(() => choose(app, "undo"));
+      await step(() => choose(app, "undo"));
+      await step(() => choose(app, "undo"));
+      expect(await window.locator("#row-list option").count()).toBe(0);
+
+      // S15.4: the settings have a form of their own.
+      await window.click("#settings > summary");
+      expect(await window.locator('#settings-form [data-field="weeklyTimeUnits"]').count()).toBe(1);
+      expect(await window.locator('#settings-form [data-action="add"][data-for="/campaign/content/needDriftPerWeek"]').count()).toBe(1);
+
+      // S15.2: a requirement's condition offers its variants and nests.
+      await window.selectOption("#table-list", "housing");
+      await window.waitForSelector('#tables[data-table="housing"][data-row="housing-free"]');
+      await step(() => window.click(`#row-form [data-action="add-item"][data-for="${requirements}"]`));
+      const variant = `#row-form select[data-variant-for="${condition}"]`;
+      expect(await window.locator(`${variant} option`).allTextContents()).toEqual(["Comparison", "All", "Any", "Not", "Exists", "Count"]);
+      await step(() => window.selectOption(variant, { label: "Exists" }));
+      await step(() => window.fill(`#row-form [data-at="${collection}"]`, "no-such-collection"));
+
+      // S15.5: the engine's finding names the nested field, and choosing it focuses that field.
+      const finding = `#findings [data-table-at="${collection}"]`;
+      await window.waitForSelector(finding, { timeout: 60_000 });
+      await window.click(finding);
+      expect(await window.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset["at"])).toBe(collection);
+
+      // A valid nested value: all of one not-comparison.
+      await step(() => window.selectOption(variant, { label: "All" }));
+      await step(() => window.click(`#row-form [data-action="add-item"][data-for="${condition}/all"]`));
+      await step(() => window.selectOption(`#row-form select[data-variant-for="${condition}/all/0"]`, { label: "Not" }));
+      await window.waitForSelector(`#row-form select[data-variant-for="${condition}/all/0/not"]`);
+      await window.waitForFunction(() => document.getElementById("status")?.dataset["state"] === "opened", undefined, { timeout: 60_000 });
+      expect(await window.locator(finding).count()).toBe(0);
+      await dialogs(app, path);
+      await choose(app, "save");
+      await window.waitForFunction(() => !document.title.startsWith("●"));
+    } finally {
+      await app.close();
+    }
+
+    // The saved file, under Node, without Studio.
+    const file = JSON.parse(readFileSync(path, "utf8")) as PortableCampaign;
+    expect(checkDocument(loadCampaignSchema(), 0, file).findings.filter((found) => found.severity === "error")).toEqual([]);
+    expect(buildValidatedContentRegistry([fromPortable(file).built], ENGINE_KINDS).errors).toEqual([]);
+    const housing = (file.campaign.content as unknown as { housing: { requirements: unknown[] }[] }).housing[0];
+    expect(housing?.requirements).toEqual([
+      { type: "skill", condition: { all: [{ not: { field: "", operator: "equals" } }] }, failureCode: "", messageKey: "studio-simulation-fixture.housing-free.message" },
+    ]);
+    expect((file.campaign.content as unknown as { jobs: unknown[] }).jobs).toEqual([]);
   });
 });
 

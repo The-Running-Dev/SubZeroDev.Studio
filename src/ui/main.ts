@@ -115,10 +115,14 @@ const tableView = createTableView(
     section: element<HTMLElement>("tables"),
     tableList: element<HTMLSelectElement>("table-list"),
     rowList: element<HTMLSelectElement>("row-list"),
+    addRow: element<HTMLButtonElement>("row-add"),
+    removeRow: element<HTMLButtonElement>("row-remove"),
     form: element<HTMLElement>("row-form"),
+    settings: element<HTMLDetailsElement>("settings"),
+    settingsForm: element<HTMLElement>("settings-form"),
   },
   campaignSchema,
-  { plain: (make) => structural((open) => ({ edit: make(open.document) })), text: (at, text) => edited(at, text) },
+  { edit: (make, then) => structural((open) => ({ edit: make(open), ...(then === undefined ? {} : { then }) })), text: (at, text) => edited(at, text) },
 );
 const canvas = createCanvas(document.getElementById("graph-canvas") as unknown as SVGSVGElement, {
   select: (nodeId) => select(nodeId, true),
@@ -1367,17 +1371,23 @@ function row(finding: Finding): HTMLLIElement {
   label.className = "label";
   label.textContent = `${finding.severity} · ${finding.stage}${finding.code === null ? "" : ` · ${finding.code}`}`;
   // A finding in a story node is a button: clicking it selects the node and reveals its form. One in a
-  // map or a placement opens a map view that shows it, with its cell selected.
+  // map or a placement opens a map view that shows it, with its cell selected. One in a simulation's row
+  // or settings shows that row and focuses the field it names (S15.5).
   const nodeId = storyNodeOf(finding);
   const pointer = finding.location?.pointer;
   const inMap = nodeId === null && pointer !== undefined && campaign !== null ? findingCell(maps(campaign.document), pointer, currentMapIndex()) : null;
-  const message = document.createElement(nodeId === null && inMap === null ? "span" : "button");
+  const inTable = nodeId === null && inMap === null && pointer !== undefined && tableView.shows(pointer);
+  const message = document.createElement(nodeId === null && inMap === null && !inTable ? "span" : "button");
   message.className = "message";
   message.textContent = finding.message;
   if (message instanceof HTMLButtonElement && nodeId !== null) {
     message.type = "button";
     message.dataset.nodeId = nodeId;
     message.addEventListener("click", () => select(nodeId, true));
+  } else if (message instanceof HTMLButtonElement && pointer !== undefined && inTable) {
+    message.type = "button";
+    message.dataset.tableAt = pointer;
+    message.addEventListener("click", () => tableView.reveal(pointer));
   } else if (message instanceof HTMLButtonElement && pointer !== undefined) {
     message.type = "button";
     message.dataset.mapAt = pointer;

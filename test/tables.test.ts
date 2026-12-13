@@ -79,7 +79,7 @@ describe("the row form (S12.2–S12.4)", () => {
     housing.properties["studioCount"] = { type: "integer" };
     housing.required.push("studioNote");
     const fields = rowFields(copy, "housing");
-    expect(fields.slice(-3)).toEqual([
+    expect(fields.slice(-3).map(({ node: _node, ...shape }) => shape)).toEqual([
       { name: "studioNote", kind: "text", values: [], required: true },
       { name: "studioMood", kind: "enum", values: ["calm", "busy"], required: false },
       { name: "studioCount", kind: "number", values: [], required: false },
@@ -89,21 +89,22 @@ describe("the row form (S12.2–S12.4)", () => {
   });
 
   it("offers exactly the schema's values for an enum field", () => {
-    expect(field("scenarios", "mode")).toEqual({ name: "mode", kind: "enum", values: resolved(definitions["simulation__GameMode"]).enum, required: true });
+    expect(field("scenarios", "mode")).toMatchObject({ name: "mode", kind: "enum", values: resolved(definitions["simulation__GameMode"]).enum, required: true });
     expect(field("jobs", "tier").values).toEqual(["entry", "skilled", "professional", "senior"]);
     expect(field("eventChains", "scope").values).toEqual(["game", "profile"]);
     expect(field("items", "stacking").values).toEqual(["refresh", "stack"]);
   });
 
-  it("shows objects, arrays and unions as nested", () => {
-    for (const [tableId, name] of [
-      ["housing", "requirements"],
-      ["housing", "tags"],
-      ["locations", "unlockedBy"],
-      ["jobs", "schedule"],
-      ["events", "choices"],
+  it("tells objects, arrays, records and unions apart, for S15 to nest", () => {
+    for (const [tableId, name, kind] of [
+      ["housing", "requirements", "array"],
+      ["housing", "tags", "array"],
+      ["locations", "unlockedBy", "union"],
+      ["jobs", "schedule", "object"],
+      ["events", "choices", "array"],
+      ["backgrounds", "startingSkills", "record"],
     ] as const) {
-      expect(field(tableId, name).kind, `${tableId}.${name}`).toBe("nested");
+      expect(field(tableId, name).kind, `${tableId}.${name}`).toBe(kind);
     }
   });
 
