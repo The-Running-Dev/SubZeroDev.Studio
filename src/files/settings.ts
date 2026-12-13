@@ -12,6 +12,11 @@ import type { SaveFileSystem } from "./save.js";
 /** The contract's `files` settings calls, bound to one file. */
 export interface SettingsFiles {
   readSettings(): Promise<Settings>;
+  /**
+   * The settings as the file holds them: null when there is no file, and "unreadable" when the file is
+   * there but cannot be read or does not hold settings. A change made from the defaults would write over it.
+   */
+  readStoredSettings(): Promise<Settings | null | "unreadable">;
   writeSettings(settings: Settings): Promise<Result<void, FileError>>;
 }
 
@@ -36,14 +41,27 @@ export function settingsFiles(path: string, options: SettingsFileOptions = {}): 
   /** The write in progress; the next waits for it, so writes land in the order asked. */
   let queue: Promise<unknown> = Promise.resolve();
 
+  async function readStoredSettings(): Promise<Settings | null | "unreadable"> {
+    let text: string;
+    try {
+      text = await fs.readFile(path, "utf8");
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "unreadable";
+    }
+    try {
+      return asSettings(JSON.parse(text)) ?? "unreadable";
+    } catch {
+      return "unreadable";
+    }
+  }
+
   return {
     async readSettings() {
-      try {
-        return asSettings(JSON.parse(await fs.readFile(path, "utf8"))) ?? DEFAULT_SETTINGS;
-      } catch {
-        return DEFAULT_SETTINGS;
-      }
+      const stored = await readStoredSettings();
+      return stored === null || stored === "unreadable" ? DEFAULT_SETTINGS : stored;
     },
+
+    readStoredSettings,
 
     writeSettings(settings) {
       const run = async (): Promise<Result<void, FileError>> => {

@@ -48,7 +48,7 @@ Rejected: Pushing a stopped event to the window: one more channel for a state th
 
 Context: S10.5 keeps ten recent paths, most recent first, and drops one that is gone when opened.
 
-Chosen: `userData/settings.json`, written through a temporary file and a rename, holds `recentFiles`; `asSettings` rejects anything else and falls back to the defaults. Opening or saving a file moves it to the front; an open that finds it missing removes it. The menu is rebuilt on each change.
+Chosen: `userData/settings.json`, written through a temporary file and a rename, holds `recentFiles`; `asSettings` rejects anything else, and a read falls back to the defaults. A recent-files change never writes over a file that is there but unreadable (a lock, a hand edit); it shows for the run only. Opening or saving a file moves it to the front; an open that finds it missing removes it. The menu is rebuilt on each change.
 
 Rejected: Electron's `app.addRecentDocument`: it exists only on Windows and macOS, keeps its own list Studio cannot read back on Windows, and cannot drop a missing file.
 

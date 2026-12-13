@@ -103,6 +103,19 @@ describe("settings", () => {
     expect(seen.at(-1)).toEqual(["/two.json"]);
     expect(recent.paths).toEqual(["/two.json"]);
   });
+
+  it("a recent-files change leaves a settings file it cannot read as it is", async () => {
+    const text = JSON.stringify({ studioSettings: 1, recentFiles: ["/a.json", "/b.json"], windowBounds: { x: "hand-edited" } });
+    const folder = writeFiles({ "settings.json": text });
+    const files = settingsFiles(join(folder, "settings.json"));
+    expect(await files.readStoredSettings()).toBe("unreadable");
+    expect(await settingsFiles(join(folder, "missing.json")).readStoredSettings()).toBeNull();
+    const recent = new RecentFiles(files, () => undefined, "linux");
+    await recent.load();
+    await recent.add("/c.json");
+    expect(readFileSync(join(folder, "settings.json"), "utf8")).toBe(text);
+    expect(recent.paths).toEqual(["/c.json"]);
+  });
 });
 
 describe("watchCampaignFile", () => {
