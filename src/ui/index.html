@@ -95,8 +95,16 @@
       </section>
       <section id="tables" aria-label="Simulation tables" hidden>
         <label>Table <select id="table-list" size="8"></select></label>
-        <label>Row <select id="row-list" size="8"></select></label>
-        <div id="row-form" aria-label="Row"></div>
+        <div class="rows">
+          <label>Row <select id="row-list" size="8"></select></label>
+          <button id="row-add" type="button">Add row</button>
+          <button id="row-remove" type="button">Remove row</button>
+        </div>
+        <div id="row-form" class="schema-form" aria-label="Row"></div>
+        <details id="settings">
+          <summary>Settings</summary>
+          <div id="settings-form" class="schema-form" aria-label="Settings"></div>
+        </details>
       </section>
       <div id="editor" aria-label="Story text"></div>
     </main>
