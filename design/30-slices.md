@@ -289,7 +289,7 @@ Out of scope: nested fields, adding and removing rows, and the campaign's top-le
 pickers and event chains (S16); balancing, charts of a simulation's numbers, the AI assistant.
 
 ## S13 — Get the next version of Studio
-Status: todo
+Status: done
 Delivers: An author on Windows or Linux gets each new Studio version without doing anything. On a Mac they are told
           that a new version exists and where to download it.
 Touches: `shell` (electron-updater, the macOS notice), the release workflow's update metadata

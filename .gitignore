@@ -1,4 +1,6 @@
 node_modules/
 dist/
 out/
+# The next version the release workflow builds to check updates against.
+out-update/
 *.log
