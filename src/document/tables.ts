@@ -1,5 +1,6 @@
-// Table projections: a simulation campaign's definition tables and the rows in each, rebuilt from the
-// document on every revision and never stored. The window's forms for them come from the vendored schema.
+// Table projections: a simulation or world campaign's definition tables and the rows in each, rebuilt
+// from the document on every revision and never stored. The window's forms for them come from the
+// vendored schema.
 import type { PortableCampaign, TableProjection } from "../shared/contract.js";
 import { escapeToken } from "./patch.js";
 
@@ -34,11 +35,39 @@ export const SIMULATION_TABLES: readonly string[] = [
   "eventChains",
 ];
 
-/** One projection per definition table, including the empty ones. Other kinds have none. */
+/**
+ * A world's definition tables in schema order, its maps and scenarios included: every array property of
+ * `WorldGraphCampaign` whose items require an `id` (S14.1). A test holds it equal to the vendored schema's.
+ */
+export const WORLD_TABLES: readonly string[] = [
+  "maps",
+  "terrain",
+  "scenery",
+  "needs",
+  "guestConditions",
+  "opinions",
+  "preferences",
+  "products",
+  "buildings",
+  "guestArchetypes",
+  "staffRoles",
+  "incidents",
+  "objectives",
+  "failures",
+  "policies",
+  "achievements",
+  "scenarios",
+];
+
+/** The definition tables of a kind: empty for a kind that has none. */
+export function kindTables(kindId: string): readonly string[] {
+  return kindId === "simulation" ? SIMULATION_TABLES : kindId === "world-graph" ? WORLD_TABLES : [];
+}
+
+/** One projection per definition table, including the empty ones. A story graph has none. */
 export function tables(document: PortableCampaign): readonly TableProjection[] {
-  if (document.campaign.kindId !== "simulation") return [];
   const content = document.campaign.content as unknown as Readonly<Record<string, unknown>>;
-  return SIMULATION_TABLES.map((tableId) => {
+  return kindTables(document.campaign.kindId).map((tableId) => {
     const rows = content[tableId];
     return {
       tableId,

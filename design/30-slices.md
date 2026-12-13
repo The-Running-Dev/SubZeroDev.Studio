@@ -304,7 +304,7 @@ Acceptance:
 Out of scope: delta updates, update channels, signing.
 
 ## S14 — Edit a world's definitions
-Status: todo
+Status: done
 Delivers: An author edits a world campaign's terrains, buildings, scenery and the rest in forms, creates and resizes
           maps and scenarios, and sets a scenario's starting cash, limits and goals.
 Touches: `document` (`tables` for world definitions), `ui` (the schema-generated forms, the map editor's pickers)
@@ -317,6 +317,8 @@ Acceptance:
     reopening, passes `buildValidatedContentRegistry` under Node.
   - S14.4 A placement rule edited in a nested form round-trips, and an invalid one comes back as a finding linked
     to its field.
+    "Invalid" means the schema rejects it: the engine does not check a rule's ids when content loads (decision
+    2026-12-13).
 Out of scope: balancing, map backgrounds or images.
 
 ## S15 — Edit a simulation's nested fields, rows and settings

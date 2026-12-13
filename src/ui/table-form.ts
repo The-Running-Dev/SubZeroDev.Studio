@@ -1,12 +1,12 @@
-// The forms a simulation's rows and settings are edited in, read from the vendored schema: no DOM, so it
-// is unit-tested under Node. A property or a union variant the schema adds shows in the form without a
+// The forms a simulation's or a world's rows and settings are edited in, read from the vendored schema:
+// no DOM, so it is unit-tested under Node. A property or a union variant the schema adds shows in the form without a
 // change here (S12.2, S15.1). Objects, arrays, records and unions nest to any depth, following the value
 // the document holds, so a recursive definition such as `Condition` is only as deep as the campaign's.
-// Nothing here is simulation-specific but the two entry points, so a world's definitions reuse it (S14).
+// Nothing here is kind-specific: the kind is the document's, or the caller's, and simulation by default.
 import type { Edit, OpenCampaign, PatchOperation, PortableCampaign } from "../shared/contract.js";
 import { orphanedKeys, stringPointer } from "../document/keys.js";
 import { escapeToken, parsePointer, valueAt } from "../document/patch.js";
-import { CONTENT_POINTER, SIMULATION_TABLES } from "../document/tables.js";
+import { CONTENT_POINTER, kindTables } from "../document/tables.js";
 
 /** What a schema node is edited as. */
 export type FieldKind =
@@ -52,32 +52,32 @@ const SIMULATION = "simulation";
 /** Deeper than any campaign nests; a schema that recurses without a value to follow stops here. */
 const MAX_DEPTH = 64;
 
-/** The schema node of one row of `tableId`, or undefined when the schema has no such table. */
-export function rowNode(schema: unknown, tableId: string): unknown {
-  const table = simulationContent(schema)?.properties;
+/** The schema node of one row of `kindId`'s table `tableId`, or undefined when the schema has no such table. */
+export function rowNode(schema: unknown, tableId: string, kindId: string = SIMULATION): unknown {
+  const table = kindContent(schema, kindId)?.properties;
   const items = isNode(table) ? resolve(schema, property(table, tableId)) : undefined;
   return isNode(items) && isNode(items.items) ? items.items : undefined;
 }
 
 /** The fields of one row of `tableId`, in the schema's property order. Empty when the schema has no such table. */
-export function rowFields(schema: unknown, tableId: string): readonly FormField[] {
-  return objectFields(schema, rowNode(schema, tableId));
+export function rowFields(schema: unknown, tableId: string, kindId: string = SIMULATION): readonly FormField[] {
+  return objectFields(schema, rowNode(schema, tableId, kindId));
 }
 
-/** The campaign's top-level settings: every property of a simulation's content that is not a definition table (S15.4). */
-export function settingsFields(schema: unknown): readonly FormField[] {
-  const tableIds = new Set<string>(SIMULATION_TABLES);
-  return objectFields(schema, simulationContent(schema)).filter((field) => !tableIds.has(field.name));
+/** The campaign's top-level settings: every property of the kind's content that is not a definition table (S15.4, S14.3). */
+export function settingsFields(schema: unknown, kindId: string = SIMULATION): readonly FormField[] {
+  const tableIds = new Set<string>(kindTables(kindId));
+  return objectFields(schema, kindContent(schema, kindId)).filter((field) => !tableIds.has(field.name));
 }
 
 /** The form of the row at `rowAt`: one node per field, each nested as deep as the value is. */
 export function rowForm(schema: unknown, document: PortableCampaign, tableId: string, rowAt: string): readonly FormNode[] {
-  return rowFields(schema, tableId).map((field) => formNode(schema, document, field, fieldAt(rowAt, field), 0));
+  return rowFields(schema, tableId, document.campaign.kindId).map((field) => formNode(schema, document, field, fieldAt(rowAt, field), 0));
 }
 
 /** The form of the campaign's settings. */
 export function settingsForm(schema: unknown, document: PortableCampaign): readonly FormNode[] {
-  return settingsFields(schema).map((field) => formNode(schema, document, field, fieldAt(CONTENT_POINTER, field), 0));
+  return settingsFields(schema, document.campaign.kindId).map((field) => formNode(schema, document, field, fieldAt(CONTENT_POINTER, field), 0));
 }
 
 /** The form's shape without its values: the same string while only values change, so the form need not be rebuilt. */
@@ -124,8 +124,9 @@ export function newRowId(document: PortableCampaign, tableId: string): string {
 export function addRow(schema: unknown, document: PortableCampaign, tableId: string): Edit {
   const id = newRowId(document, tableId);
   const keys = keyMaker(document, id);
-  const minimum = minimumValue(schema, rowNode(schema, tableId), tableId, keys.make);
-  const hasId = rowFields(schema, tableId).some((field) => field.name === "id");
+  const kindId = document.campaign.kindId;
+  const minimum = minimumValue(schema, rowNode(schema, tableId, kindId), tableId, keys.make);
+  const hasId = rowFields(schema, tableId, kindId).some((field) => field.name === "id");
   const row = hasId && isNode(minimum) ? { ...minimum, id } : minimum;
   // An optional table the campaign leaves out is added with the row in it.
   const add: PatchOperation = Array.isArray(valueAt(document, tableAt(tableId)))
@@ -334,15 +335,15 @@ function recordValue(schema: unknown, node: unknown): unknown {
   return isNode(value) ? value : {};
 }
 
-/** The simulation branch's content definition: what `campaign.content` is when `kindId` is "simulation". */
-function simulationContent(schema: unknown): Node | undefined {
+/** A kind's content definition: what `campaign.content` is in the schema branch whose `kindId` is `kindId`. */
+function kindContent(schema: unknown, kindId: string): Node | undefined {
   if (!isNode(schema) || !Array.isArray(schema.anyOf)) return undefined;
   for (const branch of schema.anyOf) {
     const body = resolve(schema, branch);
     const campaign = body !== undefined && isNode(body.properties) ? resolve(schema, property(body.properties, "campaign")) : undefined;
     if (campaign === undefined || !isNode(campaign.properties)) continue;
-    const kindId = resolve(schema, property(campaign.properties, "kindId"));
-    if (kindId?.const === SIMULATION) return resolve(schema, property(campaign.properties, "content"));
+    const kind = resolve(schema, property(campaign.properties, "kindId"));
+    if (kind?.const === kindId) return resolve(schema, property(campaign.properties, "content"));
   }
   return undefined;
 }

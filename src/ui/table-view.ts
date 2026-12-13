@@ -1,4 +1,4 @@
-// The simulation tables: a list of the definition tables, the rows of the chosen one, a form for the
+// A simulation's or a world's definition tables: a list of them, the rows of the chosen one, a form for the
 // chosen row generated from the vendored schema, and the campaign's settings in a form generated the
 // same way (S15.4). Choosing a table or a row is never an edit; each change in a form is one (S12.5),
 // and so are adding and removing a row (S15.3).

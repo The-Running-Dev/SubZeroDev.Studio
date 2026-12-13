@@ -1371,8 +1371,8 @@ function row(finding: Finding): HTMLLIElement {
   label.className = "label";
   label.textContent = `${finding.severity} · ${finding.stage}${finding.code === null ? "" : ` · ${finding.code}`}`;
   // A finding in a story node is a button: clicking it selects the node and reveals its form. One in a
-  // map or a placement opens a map view that shows it, with its cell selected. One in a simulation's row
-  // or settings shows that row and focuses the field it names (S15.5).
+  // map or a placement opens a map view that shows it, with its cell selected. One in a simulation's or a
+  // world's row or settings shows that row and focuses the field it names (S15.5, S14.4).
   const nodeId = storyNodeOf(finding);
   const pointer = finding.location?.pointer;
   const inMap = nodeId === null && pointer !== undefined && campaign !== null ? findingCell(maps(campaign.document), pointer, currentMapIndex()) : null;

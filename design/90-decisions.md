@@ -4,6 +4,16 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-13 — S14.4's invalid placement rule is the one the schema rejects, and is proved under Node
+
+Context: engine 0.19.0 does not check placement rules when content loads. A rule that names an unknown terrain or zone passes `buildValidatedContentRegistry`. It shows up only when a scenario places the definition, as `placement_terrain_unsuitable` at that placement (`ruleAllows` in `spatial.ts`). So the only finding at a rule's own field is the schema's. The window cannot show one: an open refuses a file the schema rejects (`not-a-campaign`), and the forms cannot create one, since an edit that changes a value's type is refused and an enum offers only its values.
+
+Chosen: S14.4's invalid rule is a schema-invalid one. Under Node, `checkDocument` reports it at the rule's field, the generated form has a control at that pointer, and removing the bad value clears the finding. The end-to-end test covers S14.1 to S14.3 only. A rule the engine rejects through a placement stays linked to that placement, as S11 already does. The engine gap is [SubZeroDev.GameEngine#779](https://github.com/The-Running-Dev/SubZeroDev.GameEngine/issues/779).
+
+Rejected: an engine finding at the rule. That needs an engine release, or Studio checking rule ids itself, which the S11 decision rejected. Recording the gap and testing both kinds of finding, because the engine kind has no finding at the rule to test. Showing the placement's finding as S14.4's, because it is not linked to the rule's field. Blocking S14 on the engine.
+
+---
+
 ### 2026-12-13 — S12 is split into flat forms (S12), nested forms (S15), and references and event chains (S16)
 
 Context: S12 was checked against the vendored schema and engine 0.19.0 before any code. A simulation has 20 definition tables and about 20 top-level settings, and most rows nest deeply; `Condition` is a recursive union of six variants. The schema gives every id field as a plain string, so S12.3's reference columns had no source: the engine knows its references only from the hand-written Tier 1 `dangling_reference` checks in `kinds/simulation/validate.js`. An `EventChainDefinition` holds only `id`, `scope` and `labelKey`. Its steps are the events whose `chainId` names it, ordered by an optional `chainStep`, and nothing declares an edge. The simulation fixture has no events or chains. S11, which was smaller, compacted three times.
