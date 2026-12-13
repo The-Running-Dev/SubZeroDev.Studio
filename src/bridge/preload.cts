@@ -16,6 +16,8 @@ const studio: StudioApi = {
   playtestReport: (report) => ipcRenderer.invoke("studio:playtest-report", report),
   stopPlaytest: () => ipcRenderer.invoke("studio:stop-playtest"),
   writeLayout: (layout) => ipcRenderer.invoke("studio:write-layout", layout),
+  writeRecovery: (document, campaignPath) => ipcRenderer.invoke("studio:write-recovery", document, campaignPath),
+  nextRecovery: (answer) => ipcRenderer.invoke("studio:next-recovery", answer),
   onMenuCommand: (listener) => {
     // The listener gets the command only, never the IPC event, which would hand the window `sender`.
     const forward = (_event: unknown, command: MenuCommand) => listener(command);

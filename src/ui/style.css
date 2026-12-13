@@ -17,6 +17,20 @@ main {
   padding: 12px;
 }
 
+#recovery {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px solid #a86b00;
+  border-radius: 4px;
+}
+
+#recovery[hidden] {
+  display: none;
+}
+
 #status[data-state="rejected"] {
   font-weight: 600;
 }

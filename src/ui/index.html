@@ -19,6 +19,11 @@
       </form>
     </header>
     <main>
+      <form id="recovery" aria-label="Recovery" hidden>
+        <span id="recovery-message"></span>
+        <button id="recovery-restore" type="submit">Restore</button>
+        <button id="recovery-discard" type="button">Discard</button>
+      </form>
       <p id="status" data-state="idle" role="status">Open a campaign file to check it.</p>
       <ul id="findings" aria-label="Findings"></ul>
       <section id="playtest" aria-label="Playtest" data-state="idle">

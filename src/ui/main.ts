@@ -11,6 +11,8 @@ import type {
   OpenedCampaign,
   PendingResult,
   PlaytestView,
+  RecoveryAnswer,
+  RecoveryEntry,
   Result,
   StudioApi,
   StudioError,
@@ -21,6 +23,7 @@ import { nodeKind, storyTextFields, textAt } from "./fields.js";
 import { countBySeverity, describeStudioError, storyNodeOf } from "./findings.js";
 import { buildReport, canStartPlaytest, initialValue, isStale, resolveKey } from "./playtest.js";
 import { layoutGraph, layoutToSave, placedFrom, type Point } from "./graph-layout.js";
+import { createRecoveryScheduler, RECOVERY_WARNING, recoveryName } from "./recovery.js";
 import { windowTitle } from "./title.js";
 
 declare global {
@@ -49,6 +52,8 @@ const removeSceneButton = element<HTMLButtonElement>("scene-remove");
 const addChoiceButton = element<HTMLButtonElement>("choice-add");
 const addEndingButton = element<HTMLButtonElement>("ending-add");
 const selection = element<HTMLSpanElement>("graph-selection");
+const recoveryForm = element<HTMLFormElement>("recovery");
+const recoveryMessage = element<HTMLSpanElement>("recovery-message");
 const canvas = createCanvas(document.getElementById("graph-canvas") as unknown as SVGSVGElement, {
   select: (nodeId) => select(nodeId, true),
   moved: (nodeId, at) => {
@@ -72,6 +77,12 @@ let selected: string | null = null;
 let shape = "";
 /** The sidecar's warning, kept in view until a save writes the layout again: rechecks replace every other finding. */
 let layoutWarning: Finding | null = null;
+/** The last recovery write's warning, until a write succeeds. A failed write never blocks editing or saving (S9.4). */
+let recoveryWarning: Finding | null = null;
+/** Why a restored copy opened as a new campaign: its file did not open. Stands until another campaign opens or a save succeeds. */
+let restoreWarning: Finding | null = null;
+/** The recovery copy the window offers to restore, while it offers one. */
+let offered: RecoveryEntry | null = null;
 /** Changes asked for while a save is in flight. They run once it returns, so the revision a save wrote is still current when it is marked saved. */
 const afterSave: (() => void)[] = [];
 
@@ -90,6 +101,12 @@ const checks = createCheckScheduler((revision) => void check(revision), {
   setTimeout: (run, milliseconds) => window.setTimeout(run, milliseconds),
   clearTimeout: (handle) => window.clearTimeout(handle as number),
 });
+
+// A dirty window writes its recovery copy within 30 s of an edit, and at most once per 30 s (S9.1).
+const recoveryWrites = createRecoveryScheduler(() => void writeRecovery(), {
+  setTimeout: (run, milliseconds) => window.setTimeout(run, milliseconds),
+  clearTimeout: (handle) => window.clearTimeout(handle as number),
+}, () => Date.now());
 
 openButton.addEventListener("click", () => void openFromDialog());
 newButton.addEventListener("click", () => askNewStory());
@@ -128,6 +145,20 @@ resultForm.addEventListener("submit", (event) => {
   void reportResult();
 });
 window.studio.onMenuCommand((command) => void onMenu(command));
+recoveryForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void restoreOffered();
+});
+element<HTMLButtonElement>("recovery-discard").addEventListener("click", () => {
+  if (offered !== null) void offerRecovery({ key: offered.key, restore: false });
+});
+// A dirty window holds its close; the shell asks the author whether to discard the changes.
+window.addEventListener("beforeunload", (event) => {
+  if (campaign?.dirty !== true) return;
+  event.preventDefault();
+  event.returnValue = false;
+});
+void offerRecovery();
 
 async function onMenu(command: MenuCommand): Promise<void> {
   if (saving && (command === "undo" || command === "redo")) {
@@ -191,6 +222,7 @@ function render(opened: Result<OpenedCampaign, StudioError>): void {
   checks.dispose();
   campaign = openCampaign(path, document, digest);
   layoutWarning = findings.findings.find((finding) => finding.stage === "internal" && finding.code === LAYOUT_WARNING) ?? null;
+  restoreWarning = null;
   currentFindings = findings.findings.filter((finding) => finding !== layoutWarning);
   placed = placedFrom(opened.value.layout);
   selected = null;
@@ -219,6 +251,7 @@ function startNewStory(id: string, title: string): void {
   checks.dispose();
   campaign = newStoryGraphCampaign(id, title);
   layoutWarning = null;
+  restoreWarning = null;
   placed = new Map();
   selected = null;
   endPlaytest("");
@@ -281,6 +314,106 @@ function changed(next: OpenCampaign): void {
   updateTitle();
   renderPlaytest();
   checks.edited(next.revision);
+  if (next.dirty) {
+    recoveryWrites.edited();
+    // Restoring now would replace the author's unsaved work; the copy stays on disk for the next start.
+    withdrawOffer();
+  }
+}
+
+/** Hides the offer to restore, leaving the copy unanswered. */
+function withdrawOffer(): void {
+  offered = null;
+  recoveryForm.hidden = true;
+}
+
+/** Offers the next recovery copy left from a crash, after answering the one offered, if `answer` is given. */
+async function offerRecovery(answer?: RecoveryAnswer): Promise<void> {
+  offered = null;
+  recoveryForm.hidden = true;
+  let next: Result<RecoveryEntry | null, StudioError>;
+  try {
+    next = await window.studio.nextRecovery(answer);
+  } catch (error) {
+    console.error(error);
+    return;
+  }
+  if (!next.ok || next.value === null) return;
+  offered = next.value;
+  recoveryMessage.textContent = `Restore unsaved changes to ${recoveryName(offered.campaignPath)}?`;
+  recoveryForm.hidden = false;
+}
+
+/**
+ * Opens the offered copy's campaign and restores the copy over it, as one edit the author can undo:
+ * the window is dirty, and saving writes the recovered work. A copy with no file, or whose file does
+ * not open, is restored as a new campaign.
+ */
+async function restoreOffered(): Promise<void> {
+  const entry = offered;
+  if (entry === null) return;
+  if (saving) {
+    afterSave.push(() => void restoreOffered());
+    return;
+  }
+  withdrawOffer();
+  // Unsaved work in the window is never replaced without asking; the copy is offered again at the next start.
+  if (campaign?.dirty === true) return;
+  const answered = await window.studio.nextRecovery({ key: entry.key, restore: true });
+  if (!answered.ok) {
+    show("rejected", describeStudioError(answered.error), []);
+    return;
+  }
+  const opened = entry.campaignPath === null ? null : await window.studio.openPath(entry.campaignPath);
+  if (opened?.ok === true) render(opened);
+  else {
+    const reason = opened === null ? null : describeStudioError(opened.error);
+    const { id, title } = entry.document.campaign as { id?: unknown; title?: unknown };
+    checks.dispose();
+    campaign = newStoryGraphCampaign(typeof id === "string" ? id : "story", typeof title === "string" ? title : "New story");
+    layoutWarning = null;
+    restoreWarning =
+      reason === null
+        ? null
+        : { stage: "internal", severity: "warning", code: RECOVERY_WARNING, message: `${entry.campaignPath ?? ""} did not open (${reason}); the unsaved changes are restored as a new campaign.`, location: null };
+    placed = new Map();
+    selected = null;
+    endPlaytest("");
+    void window.studio.stopPlaytest();
+  }
+  if (campaign === null) return;
+  const applied = applyEdit(campaign, { label: "Restore unsaved changes", operations: [{ op: "replace", path: "", value: entry.document }] });
+  if (!applied.ok) {
+    show("rejected", `Studio could not restore the unsaved changes: ${applied.error.kind}`, displayed(currentFindings ?? []));
+    return;
+  }
+  changed(applied.value);
+}
+
+/** Writes the recovery copy of the campaign as it is now, if it has unsaved changes. */
+async function writeRecovery(): Promise<void> {
+  const open = campaign;
+  if (open === null || !open.dirty) return;
+  // A write that reached the shell after the save deleted the copies would leave one behind: wait for the save.
+  if (saving) {
+    afterSave.push(() => void writeRecovery());
+    return;
+  }
+  let written: Result<void, StudioError>;
+  try {
+    written = await window.studio.writeRecovery(open.document, open.path);
+  } catch (error) {
+    written = { ok: false, error: { kind: "file", error: { kind: "io", path: "", code: error instanceof Error ? error.message : String(error) } } };
+  }
+  const warning: Finding | null = written.ok
+    ? null
+    : { stage: "internal", severity: "warning", code: RECOVERY_WARNING, message: `Studio could not keep a recovery copy of the unsaved changes: ${describeStudioError(written.error)}`, location: null };
+  if ((warning === null) === (recoveryWarning === null)) {
+    recoveryWarning = warning;
+    return;
+  }
+  recoveryWarning = warning;
+  refreshFindings();
 }
 
 async function check(revision: number): Promise<void> {
@@ -314,7 +447,12 @@ async function save(asNew: boolean): Promise<void> {
     // A cancelled dialog wrote nothing: the window keeps its file, if it had one, and stays dirty.
     if (saved.value === null) return;
     // Nothing changes the campaign while saving, so the revision written is still current.
-    if (campaign.revision === saved.value.revision) campaign = markSaved(campaign, saved.value.path, saved.value.digest);
+    if (campaign.revision === saved.value.revision) {
+      campaign = markSaved(campaign, saved.value.path, saved.value.digest);
+      restoreWarning = null;
+      // The shell deleted the recovery copies; the write waiting would only write a clean campaign.
+      recoveryWrites.saved();
+    }
     updateTitle();
     await saveLayout(campaign);
   } finally {
@@ -338,8 +476,13 @@ async function saveLayout(open: OpenCampaign): Promise<void> {
   layoutWarning = written.ok
     ? null
     : { stage: "internal", severity: "warning", code: LAYOUT_WARNING, message: `The campaign was saved, but its layout was not: ${describeStudioError(written.error)}`, location: null };
-  if (currentFindings !== null) showFindings({ revision: open.revision, findings: currentFindings, reachability: null });
-  else list.replaceChildren(...displayed([]).map(row));
+  refreshFindings();
+}
+
+/** Lists the findings again after a warning came or went, without waiting for a check. */
+function refreshFindings(): void {
+  if (currentFindings !== null && campaign !== null) showFindings({ revision: campaign.revision, findings: currentFindings, reachability: null });
+  else list.replaceChildren(...displayed(currentFindings ?? []).map(row));
 }
 
 function storyGraph(open: OpenCampaign): GraphProjection | null {
@@ -622,9 +765,9 @@ function updateTitle(): void {
   document.title = windowTitle({ path: campaign?.path ?? null, dirty: campaign?.dirty ?? false, findings: currentFindings });
 }
 
-/** The findings to list: the check's, and the layout warning while it stands. */
+/** The findings to list: the check's, and the layout and recovery warnings while they stand. */
 function displayed(findings: readonly Finding[]): readonly Finding[] {
-  return layoutWarning === null ? findings : [...findings, layoutWarning];
+  return [...findings, ...[layoutWarning, recoveryWarning, restoreWarning].filter((warning): warning is Finding => warning !== null)];
 }
 
 function show(state: string, message: string, findings: readonly Finding[]): void {

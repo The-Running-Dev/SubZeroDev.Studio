@@ -20,7 +20,8 @@ describe("a story made from nothing (S8.3, S8.4)", () => {
     const saved = join(writeFiles({}), "first.campaign.json");
     const env: Record<string, string> = { ...(process.env as Record<string, string>) };
     delete env["ELECTRON_RUN_AS_NODE"];
-    const app = await _electron.launch({ executablePath: electron, args: [root], env, timeout: 60_000 });
+    // A user-data folder of its own, so the test writes no recovery copy into the author's.
+    const app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${writeFiles({})}`], env, timeout: 60_000 });
     try {
       const window = await app.firstWindow();
       await window.waitForLoadState("domcontentloaded");

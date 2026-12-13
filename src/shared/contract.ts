@@ -115,6 +115,12 @@ export interface RecoveryEntry {
   readonly document: PortableCampaign;
 }
 
+/** The window's answer to the recovery copy it was offered. */
+export interface RecoveryAnswer {
+  readonly key: string;
+  readonly restore: boolean;
+}
+
 export interface OpenedCampaign {
   readonly path: string;
   readonly document: PortableCampaign;
@@ -158,7 +164,7 @@ export type StudioError =
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
   | { readonly kind: "already-open"; readonly path: string };
 
-/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls, S5 `writeLayout`, S8 `saveAs`; later slices add the rest. */
+/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls, S5 `writeLayout`, S8 `saveAs`, S9 `writeRecovery` and `nextRecovery`; later slices add the rest. */
 export interface StudioApi {
   openDialog(): Promise<Result<OpenedCampaign | null, StudioError>>;
   openPath(path: string): Promise<Result<OpenedCampaign, StudioError>>;
@@ -171,5 +177,15 @@ export interface StudioApi {
   playtestReport(report: ResultReport): Promise<Result<PlaytestView, StudioError>>;
   stopPlaytest(): Promise<void>;
   writeLayout(layout: Layout): Promise<Result<void, StudioError>>;
+  /**
+   * Writes the window's recovery copy. The window sends the path it holds, or null while its campaign
+   * has no file: after New Story the shell still holds the last file's path until the first save.
+   */
+  writeRecovery(document: PortableCampaign, campaignPath: string | null): Promise<Result<void, StudioError>>;
+  /**
+   * Answers the recovery copy the window was offered, if `answer` is given, then returns the next copy
+   * to offer, or null. Restoring hands the copy to the window; discarding deletes it.
+   */
+  nextRecovery(answer?: RecoveryAnswer): Promise<Result<RecoveryEntry | null, StudioError>>;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
 }
