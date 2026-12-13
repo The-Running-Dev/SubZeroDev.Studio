@@ -54,7 +54,7 @@ describe("an engine that throws", () => {
   it("ends the playtest on a throw from an action, with engine-failed", async () => {
     throwOn.clear();
     const playtests = new Playtests();
-    expect((await playtests.start(1, 0, document, "studio-s4")).ok).toBe(true);
+    expect((await playtests.start(1, 0, document, [], "studio-s4")).ok).toBe(true);
     throwOn.add("submitAction");
     expect(await playtests.act(1, "travel-road")).toEqual({ ok: false, error: { kind: "engine-failed", message: "submitAction broke" } });
     throwOn.clear();
@@ -64,7 +64,7 @@ describe("an engine that throws", () => {
   it("ends the playtest on a throw from a report, with engine-failed", async () => {
     throwOn.clear();
     const playtests = new Playtests();
-    const started = await playtests.start(1, 0, document, "studio-s4");
+    const started = await playtests.start(1, 0, document, [], "studio-s4");
     if (!started.ok || started.value.pending === null) throw new Error("Hollow Moon starts waiting on its import");
     const { resultId, ticket } = started.value.pending;
     throwOn.add("reportResult");

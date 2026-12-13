@@ -4,6 +4,36 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-13 — S7: An `include` finding has no code and points at the include that names it
+
+Context: The contract's `include` stage reports an included campaign that is missing, ambiguous, unreadable or fails the schema. None of these come from an engine function, so there is no engine code to carry, and invariant 11 forbids inventing one.
+
+Chosen: `code: null`, a message naming the campaign by id and version and saying why, and a location at `/campaign/includes/<i>` for the first include whose `ref` matches. A module that fails the schema is one `include` finding whose message joins the schema validator's messages for that file.
+
+Rejected: A Studio code such as `studio-include-missing`: the layout warning's `studio-layout` is a code Studio owns because nothing else reports it, but here the reason is already in the message and the stage. One finding per schema failure in the module: the design asks for one error per included campaign, and those locations would point into another file.
+
+---
+
+### 2026-12-13 — S7: Reachability runs on the campaign as the registry composed it
+
+Context: `checkCampaignReachability` throws on a story graph that still has `includes`, because a choice's `goto` names an alias rather than a node. The engine's own test composes first and passes the composed campaign with the registry's merged strings.
+
+Chosen: When the campaign has `includes`, the `reachability` stage takes `registry.value.campaigns.get(id)` and `registry.value.strings`. A campaign without includes is checked as built, as before.
+
+Rejected: Skipping reachability for an including campaign: an author of a town that sends you on errands loses the one stage that says whether its endings can be reached.
+
+---
+
+### 2026-12-13 — S7: The playtest plays the included campaigns its check saw
+
+Context: Invariant 12 lets a playtest start only from a clean revision, and the gate reuses the check of an unchanged revision instead of checking again. The included campaigns are files beside the campaign, and they can change between the check and the start.
+
+Chosen: The gate remembers the included documents with the check, and `startPlaytest` gets those. The gate finds included campaigns through the window's path; `open` passes the path itself, because the window does not hold it until the check has run. A campaign not yet saved has no folder, so each of its includes is `missing`.
+
+Rejected: Finding the included campaigns again at start: the playtest could then run a module the check never saw. Leaving an unsaved campaign's includes to the engine: it would report `include_missing` as an `engine` finding, a different stage for the same cause than a saved one.
+
+---
+
 ### 2026-12-13 — S6: The window test runs after the other test files, alone
 
 Context: S1.7 asserts that the window answers within 250 ms while a check runs. S6.2 adds a test file that runs Hollow Moon's reachability search, and vitest ran it in a parallel worker beside the window test: the window answered in 696 ms, on a 16-core machine.

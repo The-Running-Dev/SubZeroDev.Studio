@@ -3,6 +3,7 @@
 import type { CampaignCheckReport } from "@the-running-dev/game-engine/authoring";
 import type {
   ActionParams,
+  CampaignRef,
   LocKey,
   PendingResult,
   PortableCampaign,
@@ -11,7 +12,7 @@ import type {
   SessionActionResult,
 } from "@the-running-dev/game-engine";
 
-export type { ActionParams, CampaignCheckReport, LocKey, PendingResult, PortableCampaign, ResultReport, Scene, SessionActionResult };
+export type { ActionParams, CampaignCheckReport, CampaignRef, LocKey, PendingResult, PortableCampaign, ResultReport, Scene, SessionActionResult };
 
 export type Revision = number;
 
@@ -76,6 +77,10 @@ export interface LoadedFile {
   readonly document: unknown;
   readonly digest: string | null;
 }
+
+export type IncludeResolution =
+  | { readonly found: true; readonly ref: CampaignRef; readonly path: string; readonly document: unknown }
+  | { readonly found: false; readonly ref: CampaignRef; readonly reason: "missing" | "ambiguous" | FileError };
 
 export type FileError =
   | { readonly kind: "not-found"; readonly path: string }

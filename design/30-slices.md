@@ -159,7 +159,7 @@ Acceptance:
 Out of scope: fixing a finding automatically, findings from the balancing tools.
 
 ## S7 — Edit a campaign that includes modules
-Status: todo
+Status: done
 Delivers: An author edits and plays a story that includes other campaigns. Studio finds the included campaigns beside
           it and says plainly when one is missing.
 Touches: `files` (`findIncludedCampaigns`), `shell`, `engine-host` (the `include` stage; `check` and `startPlaytest`

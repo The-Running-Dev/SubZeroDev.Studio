@@ -1,4 +1,4 @@
-import { graphs, LAYOUT_WARNING } from "../document/graph.js";
+import { graphs, includeTargets, LAYOUT_WARNING } from "../document/graph.js";
 import { applyEdit, markSaved, openCampaign, redo, setText, undo } from "../document/index.js";
 import { addChoice, addScene, newSceneId, removeChoice, removeScene, setGoto } from "../document/story.js";
 import type {
@@ -326,6 +326,7 @@ function buildEditor(open: OpenCampaign): void {
   const graph = storyGraph(open);
   const targets = new Map(graph?.edges.map((edge) => [edge.at, edge.to]) ?? []);
   const nodeIds = graph?.nodes.map((node) => node.id) ?? [];
+  const included = includeTargets(open.document);
   const sections = storyTextFields(open.document).map(({ nodeId, fields: nodeFields }) => {
     const section = document.createElement("section");
     section.dataset.nodeId = nodeId;
@@ -347,7 +348,7 @@ function buildEditor(open: OpenCampaign): void {
       wrapper.append(caption, input);
       section.append(wrapper);
       const choice = /\/choices\/(\d+)\/labelKey$/.exec(at);
-      if (choice !== null) section.append(choiceControls(nodeId, Number(choice[1]), at.replace(/labelKey$/, "goto"), targets, nodeIds));
+      if (choice !== null) section.append(choiceControls(nodeId, Number(choice[1]), at.replace(/labelKey$/, "goto"), targets, nodeIds, included));
     }
     return section;
   });
@@ -356,8 +357,15 @@ function buildEditor(open: OpenCampaign): void {
   updateTitle();
 }
 
-/** Where a choice goes, as a list of the scenes, and a button that removes the choice. */
-function choiceControls(nodeId: string, index: number, gotoAt: string, targets: ReadonlyMap<string, string>, nodeIds: readonly string[]): HTMLElement {
+/** Where a choice goes, as a list of the scenes and included campaigns, and a button that removes the choice. */
+function choiceControls(
+  nodeId: string,
+  index: number,
+  gotoAt: string,
+  targets: ReadonlyMap<string, string>,
+  nodeIds: readonly string[],
+  included: ReturnType<typeof includeTargets>,
+): HTMLElement {
   const wrapper = document.createElement("div");
   wrapper.className = "choice-controls";
   const caption = document.createElement("span");
@@ -366,8 +374,9 @@ function choiceControls(nodeId: string, index: number, gotoAt: string, targets: 
   goto.dataset.at = gotoAt;
   const current = targets.get(gotoAt) ?? "";
   for (const id of nodeIds) goto.append(new Option(id, id));
+  for (const { alias, label } of included) if (!nodeIds.includes(alias)) goto.append(new Option(label, alias));
   // A goto naming a scene that no longer exists stays visible, so it can be seen and pointed elsewhere.
-  if (!nodeIds.includes(current)) goto.append(new Option(`${current} (missing)`, current));
+  if (!nodeIds.includes(current) && !included.some(({ alias }) => alias === current)) goto.append(new Option(`${current} (missing)`, current));
   goto.value = current;
   goto.addEventListener("change", () => structural((open) => ({ edit: setGoto(open.document, gotoAt, goto.value) })));
   const remove = document.createElement("button");

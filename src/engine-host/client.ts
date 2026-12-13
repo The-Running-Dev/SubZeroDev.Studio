@@ -2,19 +2,19 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { utilityProcess, type UtilityProcess } from "electron";
 import { ENGINE_VERSION } from "@the-running-dev/game-engine";
-import type { ActionParams, CheckResult, PlaytestError, PlaytestView, PortableCampaign, Result, ResultReport, Revision } from "../shared/contract.js";
+import type { ActionParams, CheckResult, IncludeResolution, PlaytestError, PlaytestView, PortableCampaign, Result, ResultReport, Revision } from "../shared/contract.js";
 import type { HostReply, HostRequest } from "./protocol.js";
 import { CAMPAIGN_SCHEMA_URL } from "./schema.js";
 import { schemaEngineVersion } from "./versions.js";
 
 type PlaytestResult = Result<PlaytestView, PlaytestError>;
 
-/** The part of the contract's `EngineHost` landed so far. Includes arrive later. */
+/** The contract's `EngineHost`, with window ids as the numbers Electron gives them and a `dispose` for the process. */
 export interface EngineHost {
   readonly engineVersion: string;
   readonly schemaEngineVersion: string;
-  check(windowId: number, revision: Revision, document: unknown): Promise<CheckResult>;
-  startPlaytest(windowId: number, revision: Revision, document: PortableCampaign, seed?: string): Promise<PlaytestResult>;
+  check(windowId: number, revision: Revision, document: unknown, included: readonly IncludeResolution[]): Promise<CheckResult>;
+  startPlaytest(windowId: number, revision: Revision, document: PortableCampaign, included: readonly PortableCampaign[], seed?: string): Promise<PlaytestResult>;
   playtestAct(windowId: number, actionId: string, params?: ActionParams): Promise<PlaytestResult>;
   playtestReport(windowId: number, report: ResultReport): Promise<PlaytestResult>;
   stopPlaytest(windowId: number): Promise<void>;
@@ -71,13 +71,13 @@ export function startEngineHost(): EngineHost {
   return {
     engineVersion: ENGINE_VERSION,
     schemaEngineVersion: schemaEngineVersion(schema) ?? "unknown",
-    async check(windowId, revision, document) {
+    async check(windowId, revision, document, included) {
       const id = nextId++;
-      const reply = await send({ id, type: "check", windowId, revision, document }, (message) => ({ id, type: "check", result: lost(revision, message) }));
+      const reply = await send({ id, type: "check", windowId, revision, document, included }, (message) => ({ id, type: "check", result: lost(revision, message) }));
       return reply.type === "check" ? reply.result : lost(revision, `Unexpected reply "${reply.type}".`);
     },
-    startPlaytest(windowId, revision, document, seed) {
-      return playtest({ id: nextId++, type: "start-playtest", windowId, revision, document, ...(seed === undefined ? {} : { seed }) });
+    startPlaytest(windowId, revision, document, included, seed) {
+      return playtest({ id: nextId++, type: "start-playtest", windowId, revision, document, included, ...(seed === undefined ? {} : { seed }) });
     },
     playtestAct(windowId, actionId, params) {
       return playtest({ id: nextId++, type: "playtest-act", windowId, actionId, ...(params === undefined ? {} : { params }) });
