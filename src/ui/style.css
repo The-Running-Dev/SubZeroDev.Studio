@@ -205,3 +205,105 @@ button.message {
   margin: 0 0 6px 16em;
   padding-left: 12px;
 }
+
+#map {
+  margin-top: 16px;
+}
+
+#map .controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+#map .canvas {
+  overflow: auto;
+  max-height: 60vh;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+#map-shared {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 8px;
+}
+
+#map-shared[hidden] {
+  display: none;
+}
+
+#map-canvas {
+  display: block;
+}
+
+#map-canvas .cells rect {
+  fill: color-mix(in srgb, Canvas 90%, #4a8);
+  stroke: color-mix(in srgb, currentColor 25%, transparent);
+  cursor: pointer;
+}
+
+#map-canvas .cells rect[data-override="true"] {
+  fill: color-mix(in srgb, Canvas 70%, #888);
+}
+
+#map-canvas .cells rect[data-selected="true"],
+#map-canvas .cells rect[data-from="true"] {
+  stroke: Highlight;
+  stroke-width: 3;
+}
+
+#map-canvas .zones,
+#map-canvas .markers,
+#map-canvas .placements,
+#map-canvas .edges {
+  pointer-events: none;
+}
+
+#map-canvas .zones rect {
+  fill: none;
+  stroke: #c80;
+  stroke-dasharray: 4 3;
+}
+
+#map-canvas .placements rect {
+  fill: color-mix(in srgb, Canvas 50%, #36c);
+  stroke: CanvasText;
+}
+
+#map-canvas .placements g[data-layer="scenery"] rect {
+  fill: color-mix(in srgb, Canvas 50%, #3a3);
+}
+
+#map-canvas .placements g[data-unknown="true"] rect {
+  fill: none;
+  stroke: #c33;
+  stroke-dasharray: 3 2;
+}
+
+#map-canvas .edges line {
+  stroke: CanvasText;
+  stroke-width: 2;
+}
+
+#map-canvas .edges [data-allowed="false"] {
+  stroke: #c33;
+  fill: #c33;
+  stroke-dasharray: 3 3;
+}
+
+#map-canvas text {
+  fill: CanvasText;
+  font-size: 11px;
+  user-select: none;
+}
+
+#map-details fieldset {
+  margin: 8px 0;
+}
+
+#map-details label {
+  margin-right: 12px;
+}

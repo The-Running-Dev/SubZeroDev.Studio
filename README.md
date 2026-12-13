@@ -42,6 +42,11 @@ and each choice's label can be edited in place; **Save** (Ctrl+S) writes the fil
 step through every change. The window title shows `●` while there are unsaved changes and `(does not pass)`
 while the engine reports an error; a campaign that does not pass can still be saved.
 
+For a world-graph campaign, the map section shows one scenario's map with what stands on it; choosing another
+scenario is not an edit. Its tools place, move and remove buildings and scenery, paint terrain, and set spawn
+points, exits, zones and edges, offering only the definitions the campaign has. A change to a map that other
+scenarios share names them first and waits for **Apply**.
+
 ## Release
 
 Releases are built by [the Release workflow](.github/workflows/release.yml). Set `version` in

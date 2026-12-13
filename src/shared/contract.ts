@@ -105,7 +105,7 @@ export interface Layout {
   readonly graphs: Readonly<Record<string, Readonly<Record<string, { readonly x: number; readonly y: number }>>>>;
 }
 
-export type GraphKind = "story" | "world" | "event-chain";
+export type GraphKind = "story" | "event-chain";
 export interface GraphNode { readonly id: string; readonly label: string; readonly at: string }
 export interface GraphEdge { readonly from: string; readonly to: string; readonly label: string; readonly at: string }
 export interface GraphProjection {
@@ -113,6 +113,53 @@ export interface GraphProjection {
   readonly graphId: string;
   readonly nodes: readonly GraphNode[];
   readonly edges: readonly GraphEdge[];
+}
+
+export interface Cell { readonly x: number; readonly y: number }
+export type Rotation = 0 | 90 | 180 | 270;
+export type PlacementLayer = "building" | "scenery";
+export interface MapEdgeView { readonly from: Cell; readonly to: Cell; readonly edgeCost: number; readonly allowed: boolean; readonly at: string }
+export interface ZoneView {
+  readonly id: string;
+  /** The text of the zone's name key. */
+  readonly name: string;
+  readonly cells: readonly Cell[];
+  readonly serviceRadius: number;
+  readonly maxOccupancy: number | null;
+  readonly at: string;
+}
+export interface PlacementView {
+  readonly layer: PlacementLayer;
+  readonly definitionId: string;
+  readonly cell: Cell;
+  readonly rotation: Rotation;
+  /** Null for scenery, which has no open state. */
+  readonly open: boolean | null;
+  /** Null when no definition of this layer has `definitionId`. */
+  readonly footprint: { readonly width: number; readonly height: number } | null;
+  readonly at: string;
+}
+export interface MapProjection {
+  readonly mapId: string;
+  readonly scenarioId: string | null;
+  /** The map. */
+  readonly at: string;
+  readonly scenarioAt: string | null;
+  readonly width: number;
+  readonly height: number;
+  readonly defaultTerrainId: string;
+  /** Indexed `[y][x]`. */
+  readonly terrain: readonly (readonly string[])[];
+  readonly topology: "orthogonal_grid" | "explicit";
+  /** Empty for an orthogonal grid. */
+  readonly edges: readonly MapEdgeView[];
+  readonly zones: readonly ZoneView[];
+  readonly spawnPoints: readonly Cell[];
+  readonly exits: readonly Cell[];
+  /** Empty when `scenarioId` is null. */
+  readonly placements: readonly PlacementView[];
+  /** Every scenario whose `mapId` is this map, in document order. */
+  readonly sharedBy: readonly string[];
 }
 
 export interface RecoveryEntry {
