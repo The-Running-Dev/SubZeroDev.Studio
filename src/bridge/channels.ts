@@ -13,6 +13,8 @@ export const CHANNELS = {
   playtestReport: "studio:playtest-report",
   stopPlaytest: "studio:stop-playtest",
   writeLayout: "studio:write-layout",
+  writeRecovery: "studio:write-recovery",
+  nextRecovery: "studio:next-recovery",
 } as const;
 
 /** Messages the main process sends a window (`webContents.send`). */

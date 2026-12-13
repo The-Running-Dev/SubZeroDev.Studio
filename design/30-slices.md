@@ -194,7 +194,7 @@ Acceptance:
 Out of scope: templates other than the minimal story, new world-graph or simulation campaigns.
 
 ## S9 — Get work back after a crash
-Status: todo
+Status: done
 Delivers: An author whose computer crashes, or who kills Studio, gets their unsaved changes back the next time they
           start it.
 Touches: `files` (`writeRecovery`, `listRecovery`, `deleteRecovery`), `bridge` (`writeRecovery`), `shell`, `ui`

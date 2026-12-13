@@ -1,13 +1,29 @@
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
 import { startEngineHost, type EngineHost } from "../engine-host/client.js";
 import { CHANNELS, EVENTS } from "../bridge/channels.js";
 import { asLayout, writeLayout } from "../files/layout.js";
+import { recoveryFiles } from "../files/recovery.js";
 import { saveCampaignFile } from "../files/save.js";
-import type { ActionParams, CheckResult, OpenedCampaign, PlaytestView, Result, ResultReport, SavedCampaign, StudioError } from "../shared/contract.js";
+import type {
+  ActionParams,
+  CheckResult,
+  OpenedCampaign,
+  PlaytestView,
+  RecoveryAnswer,
+  RecoveryEntry,
+  Result,
+  ResultReport,
+  SavedCampaign,
+  StudioError,
+} from "../shared/contract.js";
+import { discardPrompt, unsavedName } from "./close.js";
 import { menuTemplate } from "./menu.js";
 import { openCampaign } from "./open.js";
 import { asStudioResult, PlaytestGate } from "./playtests.js";
+import { WindowRecovery } from "./recovery.js";
 import { WindowFiles } from "./saves.js";
 
 export interface StudioOptions {
@@ -15,6 +31,8 @@ export interface StudioOptions {
   readonly chooseFile?: (window: BrowserWindow) => Promise<string | null>;
   /** Picks the file `saveAs` writes, suggesting `suggestedName`. Tests replace the native dialog with this. */
   readonly chooseSavePath?: (window: BrowserWindow, suggestedName: string) => Promise<string | null>;
+  /** Where recovery copies go; user-data `recovery/` by default. */
+  readonly recoveryFolder?: string;
 }
 
 export interface Studio {
@@ -31,6 +49,10 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
 
   const files = new WindowFiles(saveCampaignFile);
   const gate = new PlaytestGate(engineHost, (windowId) => files.pathOf(windowId));
+  const recovery = new WindowRecovery(
+    recoveryFiles(options.recoveryFolder ?? join(app.getPath("userData"), "recovery")),
+    () => `unsaved-${randomBytes(8).toString("hex")}`,
+  );
 
   const open = async (windowId: number, path: string): Promise<Result<OpenedCampaign, StudioError>> => {
     const opened = await openCampaign(path, (document) => gate.check(windowId, 0, document, path));
@@ -58,10 +80,13 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     if (typeof path !== "string") return notFound(String(path));
     return open(event.sender.id, path);
   });
-  ipcMain.handle(CHANNELS.save, (event, document: unknown, revision: unknown, overwrite: unknown): Promise<Result<SavedCampaign, StudioError>> =>
+  ipcMain.handle(CHANNELS.save, async (event, document: unknown, revision: unknown, overwrite: unknown): Promise<Result<SavedCampaign, StudioError>> => {
     // The window sends the document it holds; `files` writes it as it is, and the engine host checks it separately.
-    files.save(event.sender.id, document as OpenedCampaign["document"], typeof revision === "number" ? revision : 0, overwrite === true),
-  );
+    const saved = await files.save(event.sender.id, document as OpenedCampaign["document"], typeof revision === "number" ? revision : 0, overwrite === true);
+    // The file holds the work now; the copies kept in case it did not are not needed.
+    if (saved.ok) await recovery.saved(event.sender.id);
+    return saved;
+  });
   ipcMain.handle(CHANNELS.saveAs, async (event, document: unknown, revision: unknown): Promise<Result<SavedCampaign | null, StudioError>> => {
     const window = BrowserWindow.fromWebContents(event.sender);
     let path: string | null = null;
@@ -71,7 +96,9 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
       // As with opening: a dialog that fails chose nothing, and nothing is written.
       console.error(error);
     }
-    return files.saveAs(event.sender.id, path, document as OpenedCampaign["document"], typeof revision === "number" ? revision : 0);
+    const saved = await files.saveAs(event.sender.id, path, document as OpenedCampaign["document"], typeof revision === "number" ? revision : 0);
+    if (saved.ok && saved.value !== null) await recovery.saved(event.sender.id);
+    return saved;
   });
   ipcMain.handle(CHANNELS.check, async (event, document: unknown, revision: unknown): Promise<Result<CheckResult, StudioError>> => {
     const result = await gate.check(event.sender.id, typeof revision === "number" ? revision : 0, document);
@@ -93,10 +120,25 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   );
   ipcMain.handle(CHANNELS.stopPlaytest, (event) => gate.stop(event.sender.id));
   ipcMain.handle(CHANNELS.writeLayout, (event, layout: unknown): Promise<Result<void, StudioError>> => saveLayout(files.pathOf(event.sender.id), layout));
+  ipcMain.handle(CHANNELS.writeRecovery, async (event, document: unknown, campaignPath: unknown): Promise<Result<void, StudioError>> => {
+    // The recovery files check the document's shape.
+    if (campaignPath !== null && typeof campaignPath !== "string") {
+      return { ok: false, error: { kind: "file", error: { kind: "io", path: "", code: "UNSUPPORTED_RECOVERY" } } };
+    }
+    return recovery.write(event.sender.id, campaignPath, document as OpenedCampaign["document"]);
+  });
+  ipcMain.handle(CHANNELS.nextRecovery, (event, answer: unknown): Promise<Result<RecoveryEntry | null, StudioError>> =>
+    recovery.next(event.sender.id, asRecoveryAnswer(answer)),
+  );
+
+  // Copies a closing window deletes are gone before Studio quits, or the next start would offer them.
+  let closing: Promise<void> = Promise.resolve();
 
   app.on("window-all-closed", () => {
-    engineHost.dispose();
-    app.quit();
+    void closing.finally(() => {
+      engineHost.dispose();
+      app.quit();
+    });
   });
 
   Menu.setApplicationMenu(
@@ -110,9 +152,16 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
 
   const window = createWindow();
   const windowId = window.webContents.id;
+  // A dirty window's `beforeunload` holds the close; the author chooses whether its changes go.
+  window.webContents.on("will-prevent-unload", (event) => {
+    const choice = dialog.showMessageBoxSync(window, { ...discardPrompt(unsavedName(window.getTitle())), buttons: ["Discard", "Cancel"] });
+    if (choice === 0) event.preventDefault();
+  });
   window.on("closed", () => {
     files.closed(windowId);
     void gate.closed(windowId);
+    // A window closes clean or discarded: either way its recovery copies go.
+    closing = recovery.closed(windowId).catch((error: unknown) => console.error(error));
   });
   return { engineHost, window };
 }
@@ -165,6 +214,12 @@ export function suggestedFileName(document: unknown): string {
   const campaign = typeof document === "object" && document !== null ? (document as { campaign?: { id?: unknown } }).campaign : undefined;
   const id = typeof campaign?.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(campaign.id) ? campaign.id : "campaign";
   return `${id}.campaign.json`;
+}
+
+function asRecoveryAnswer(value: unknown): RecoveryAnswer | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { key, restore } = value as { key?: unknown; restore?: unknown };
+  return typeof key === "string" && typeof restore === "boolean" ? { key, restore } : undefined;
 }
 
 function notFound(path: string): Result<OpenedCampaign, StudioError> {

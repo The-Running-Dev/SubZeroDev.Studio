@@ -4,6 +4,46 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-13 — S9: The window asks for recovery copies with `nextRecovery`, and `writeRecovery` takes the window's path
+
+Context: The contract gives the bridge `writeRecovery(document)` and `OpenedCampaign.recovery`, which offers a copy only when the author opens that campaign's file. After a crash, nothing opens a file, and a new story that was never saved has no file to open. The main process's file for a window also stays on the campaign opened before New Story (S8), so it cannot name the copy.
+
+Chosen: One more `StudioApi` member, `nextRecovery(answer?)`, which the window calls on load: it answers the copy it was offered (restore or discard) and returns the next one, or null. The window shows "Restore unsaved changes to <file>?" in the page. `writeRecovery(document, campaignPath)` takes the path the window holds, or null for a campaign never saved. `OpenedCampaign.recovery` stays null. Both are listed under the PR's "Differs from design".
+
+Rejected: `OpenedCampaign.recovery` alone: the author has to remember which file to open, and an unsaved new story is never offered. A native dialog per copy on start: it blocks the window before it has drawn, and asks before the author can see what is open. The main process's own file for the window: it names the wrong campaign after New Story.
+
+---
+
+### 2026-12-13 — S9: A recovery copy is keyed by its campaign's path, and every close deletes the window's copies
+
+Context: A copy has to be found again after a crash, matched to its campaign, and never left behind once it is no longer needed.
+
+Chosen: A copy of a saved campaign is `<sha256 of the resolved path, 32 hex>.json` in `userData/recovery`, the path lowercased except on Linux; a campaign never saved gets `unsaved-<16 hex>` for the life of its window, and a restored unsaved copy keeps its key. Writes go through a temporary file and a rename, queued per key. Saving deletes every copy the window wrote; closing the window does too, and the quit waits for those deletions. Listing deletes a copy older than its campaign file, and offers none that a live window owns or that was offered to another window.
+
+Rejected: One random id per window for every copy: two windows on the same file, or a crash and a reopen, leave two copies of one campaign. Keeping a copy after a clean close: the close prompt already asked, so a copy left behind would be offered against the author's answer.
+
+---
+
+### 2026-12-13 — S9: Closing a dirty window asks "Discard unsaved changes?" through `beforeunload`
+
+Context: S9.3 deletes the copy when the author closes with "discard", so a close of a dirty window has to ask. The window knows it is dirty; the main process does not.
+
+Chosen: The window holds its unload with `beforeunload` while `dirty` is true. The main process answers `will-prevent-unload` with a native "Discard unsaved changes to <file>?" prompt, Discard or Cancel, Cancel the default. Discard closes, and the close deletes the copy. There is no Save button in it.
+
+Rejected: A Save button in the prompt: Save can open a Save As dialog and fail, and a close that waits on either needs a state the window does not have yet. Asking the window over IPC on `close`: a second round trip for what `beforeunload` already says.
+
+---
+
+### 2026-12-13 — S9: Restoring is one undoable edit, and the first write waits a second
+
+Context: S9.2 opens the recovered document with `dirty` true. Invariant 3 changes a document only through `applyEdit`, `undo` and `redo`. S9.1 bounds writes to at most one per 30 s.
+
+Chosen: Restoring opens the copy's file, or starts a new story when it has none or the file does not open, then applies one edit, "Restore unsaved changes", that replaces the whole document: the window is dirty and Undo gives back the file as saved. The window's scheduler writes 1 s after an edit, so a burst of typing is one write, and then no sooner than 30 s after the last write. A failed write lists a `studio-recovery` warning until a write succeeds. The offer is withdrawn once the window has unsaved changes, so restoring never replaces the author's work without asking; the copy stays on disk and is offered at the next start. A copy whose file does not open is restored as a new campaign, with a warning that says why. A write that comes due during a save waits for the save, so it cannot land after the save deleted the copies.
+
+Rejected: Opening the copy as the document with no edit: the window would have nothing to undo to, and `dirty` would need setting outside `applyEdit`. Writing on every edit, throttled: a write per key during typing until the first 30 s pass.
+
+---
+
 ### 2026-12-13 — S8: An author adds an ending with an Add ending button and `addEnding`
 
 Context: S8.3 asks for a campaign with two endings made through forms, but the contract's story functions add only choice scenes (`addScene`), and nothing turns a scene into an ending.

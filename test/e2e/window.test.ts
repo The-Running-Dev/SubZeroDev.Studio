@@ -104,7 +104,8 @@ async function nodePlaytest(document: PortableCampaign, seed: string): Promise<s
 function runProbe(files: Record<string, string>): Promise<ProbeReport> {
   const env: NodeJS.ProcessEnv = { ...process.env, STUDIO_PROBE_FILES: JSON.stringify(files) };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(electron, [probe], { env, stdio: ["ignore", "pipe", "pipe"] });
+  // A user-data folder of its own, so the probe writes no recovery copy into the author's.
+  const child = spawn(electron, [probe, `--user-data-dir=${writeFiles({})}`], { env, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
   child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
