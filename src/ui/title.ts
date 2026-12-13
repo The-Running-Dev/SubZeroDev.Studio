@@ -9,8 +9,9 @@ export interface TitleState {
 }
 
 export function windowTitle(state: TitleState): string {
-  if (state.path === null) return "SubZeroDev Studio";
-  const name = state.path.split(/[\\/]/).pop() ?? state.path;
+  // No file and nothing unsaved is no campaign at all; no file with unsaved edits is a new one.
+  if (state.path === null && !state.dirty) return "SubZeroDev Studio";
+  const name = state.path === null ? "New campaign" : (state.path.split(/[\\/]/).pop() ?? state.path);
   const fails = state.findings?.some((finding) => finding.severity === "error") ?? false;
   return `${state.dirty ? "● " : ""}${name}${fails ? " (does not pass)" : ""} — SubZeroDev Studio`;
 }

@@ -29,6 +29,35 @@ export function addScene(document: PortableCampaign, nodeId: string): Edit {
 }
 
 /**
+ * The first of `ending`, `ending-2`, `ending-3`… that no node has as its id or its ending id: the new
+ * ending's ending id is its node id, and an opened campaign's endings may use ids of that form.
+ */
+export function newEndingId(document: PortableCampaign): string {
+  const nodes = nodesOf(document);
+  const taken = new Set(Object.keys(nodes));
+  for (const node of Object.values(nodes))
+    if (typeof node === "object" && node !== null && "endingId" in node && typeof node.endingId === "string")
+      taken.add(node.endingId);
+  if (!taken.has("ending")) return "ending";
+  for (let suffix = 2; ; suffix++) if (!taken.has(`ending-${suffix}`)) return `ending-${suffix}`;
+}
+
+/**
+ * A new ending scene, its ending id the node's id and its text key allocated as `<campaign id>.<node
+ * id>.text`. Until a choice goes to it, reachability reports it unreachable.
+ */
+export function addEnding(document: PortableCampaign, nodeId: string): Edit {
+  const textKey = allocateKey(document, nodeId, "text");
+  return {
+    label: `Add ending ${nodeId}`,
+    operations: [
+      { op: "add", path: nodePointer(nodeId), value: { id: nodeId, kind: "ending", textKey, endingId: nodeId } },
+      { op: "add", path: stringPointer(textKey), value: "" },
+    ],
+  };
+}
+
+/**
  * Removes a scene. Transitions into it are left as they are, so the engine reports each as a dangling
  * reference until it is pointed elsewhere; the scene's own keys go with it when this window allocated
  * them and nothing else references them.

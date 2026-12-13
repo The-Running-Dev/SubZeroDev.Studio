@@ -9,6 +9,7 @@ const studio: StudioApi = {
   openDialog: () => ipcRenderer.invoke("studio:open-dialog"),
   openPath: (path) => ipcRenderer.invoke("studio:open-path", path),
   save: (document, revision, overwrite) => ipcRenderer.invoke("studio:save", document, revision, overwrite),
+  saveAs: (document, revision) => ipcRenderer.invoke("studio:save-as", document, revision),
   check: (document, revision) => ipcRenderer.invoke("studio:check", document, revision),
   startPlaytest: (document, revision, seed) => ipcRenderer.invoke("studio:start-playtest", document, revision, seed),
   playtestAct: (actionId, params) => ipcRenderer.invoke("studio:playtest-act", actionId, params),

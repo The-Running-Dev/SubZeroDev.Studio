@@ -158,11 +158,13 @@ export type StudioError =
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
   | { readonly kind: "already-open"; readonly path: string };
 
-/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls, S5 `writeLayout`; later slices add the rest. */
+/** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls, S5 `writeLayout`, S8 `saveAs`; later slices add the rest. */
 export interface StudioApi {
   openDialog(): Promise<Result<OpenedCampaign | null, StudioError>>;
   openPath(path: string): Promise<Result<OpenedCampaign, StudioError>>;
   save(document: PortableCampaign, revision: Revision, overwrite: boolean): Promise<Result<SavedCampaign, StudioError>>;
+  /** Asks where to write the campaign, then writes it there whatever the file held. Null when the dialog is cancelled. */
+  saveAs(document: PortableCampaign, revision: Revision): Promise<Result<SavedCampaign | null, StudioError>>;
   check(document: PortableCampaign, revision: Revision): Promise<Result<CheckResult, StudioError>>;
   startPlaytest(document: PortableCampaign, revision: Revision, seed?: string): Promise<Result<PlaytestView, StudioError>>;
   playtestAct(actionId: string, params?: ActionParams): Promise<Result<PlaytestView, StudioError>>;

@@ -26,6 +26,43 @@ export function openCampaign(path: string, document: PortableCampaign, diskDiges
   return make({ path, document, revision: 0, savedRevision: 0, diskDigest }, { steps: [], cursor: 0, nextRevision: 1 });
 }
 
+/**
+ * The smallest story-graph campaign that passes every check: a start scene with one choice that goes to
+ * the one ending, the catalog entry, and the strings they name. It has no file until it is first saved,
+ * so it opens dirty. Its keys are not this window's allocations: removing its scenes keeps their strings.
+ */
+export function newStoryGraphCampaign(id: string, title: string): OpenCampaign {
+  const key = (entity: string, field: string) => `${id}.${entity}.${field}`;
+  const document: PortableCampaign = {
+    formatVersion: 2,
+    catalog: { title, description: `${title}, a new story.`, duration: "Short", contentNotice: "None.", featured: false },
+    campaign: {
+      id,
+      kindId: "story-graph",
+      version: "0.1.0",
+      titleKey: key("campaign", "title"),
+      content: {
+        descriptionKey: key("campaign", "description"),
+        variables: {},
+        nodes: {
+          start: { id: "start", kind: "choice", textKey: key("start", "text"), choices: [{ id: "choice", labelKey: key("start.choice", "label"), goto: "end" }] },
+          end: { id: "end", kind: "ending", textKey: key("end", "text"), endingId: "end" },
+        },
+        startNodeId: "start",
+        achievements: [],
+      },
+    },
+    strings: {
+      [key("campaign", "title")]: title,
+      [key("campaign", "description")]: `${title}, a new story.`,
+      [key("start", "text")]: "The story begins.",
+      [key("start.choice", "label")]: "Go on",
+      [key("end", "text")]: "The end.",
+    },
+  };
+  return make({ path: null, document, revision: 0, savedRevision: null, diskDigest: null }, { steps: [], cursor: 0, nextRevision: 1 });
+}
+
 /** Applies an edit as one undoable step, or nothing of it. */
 export function applyEdit(campaign: OpenCampaign, edit: Edit): Result<OpenCampaign, DocumentError> {
   const history = historyOf(campaign);
