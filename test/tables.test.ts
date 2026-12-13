@@ -46,7 +46,7 @@ describe("tables (S12.1)", () => {
     expect(projections.map((table) => table.tableId)).toEqual(fromSchema);
     expect(projections.find((table) => table.tableId === "housing")).toEqual({ tableId: "housing", at: "/campaign/content/housing", rowIds: ["housing-free"] });
     const rows = Object.fromEntries(projections.map((table) => [table.tableId, table.rowIds]));
-    expect(rows).toMatchObject({ locations: ["home"], backgrounds: ["background-default"], scenarios: ["scenario-short"], jobs: [], eventChains: [] });
+    expect(rows).toMatchObject({ locations: ["home"], backgrounds: ["background-default"], scenarios: ["scenario-short"], jobs: [], eventChains: ["chain-move"], events: ["event-move-day", "event-move-after", "event-quiet", "event-move-plan"] });
   });
 
   it("projects no tables for a story graph, and no rows where a table is not a list", () => {

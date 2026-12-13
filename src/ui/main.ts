@@ -39,6 +39,7 @@ import type {
   StudioError,
 } from "../shared/contract.js";
 import { createCanvas } from "./canvas.js";
+import { createChainView } from "./chain-view.js";
 import { createMapCanvas } from "./map-canvas.js";
 import {
   definitionIds,
@@ -123,6 +124,10 @@ const tableView = createTableView(
   },
   campaignSchema,
   { edit: (make, then) => structural((open) => ({ edit: make(open), ...(then === undefined ? {} : { then }) })), text: (at, text) => edited(at, text) },
+);
+const chainView = createChainView(
+  { section: element<HTMLElement>("chains"), chainList: element<HTMLSelectElement>("chain-list"), canvas: document.getElementById("chain-canvas") as unknown as SVGSVGElement },
+  (at) => tableView.reveal(at),
 );
 const canvas = createCanvas(document.getElementById("graph-canvas") as unknown as SVGSVGElement, {
   select: (nodeId) => select(nodeId, true),
@@ -385,6 +390,7 @@ function render(opened: Result<OpenedCampaign, StudioError>): void {
   selected = null;
   resetMap(campaign);
   tableView.reset();
+  chainView.reset();
   // The shell stopped the window's playtest when it opened this file.
   endPlaytest("");
   buildEditor(campaign);
@@ -415,6 +421,7 @@ function startNewStory(id: string, title: string): void {
   selected = null;
   resetMap(campaign);
   tableView.reset();
+  chainView.reset();
   hideOutside();
   endPlaytest("");
   void window.studio.stopPlaytest();
@@ -482,6 +489,7 @@ function changed(next: OpenCampaign): void {
   }
   renderMap();
   tableView.render(next);
+  chainView.render(next);
   status.dataset.state = "checking";
   status.textContent = `${next.path ?? "New campaign"}: checking…`;
   updateTitle();
@@ -745,7 +753,7 @@ function refreshFindings(): void {
 }
 
 function storyGraph(open: OpenCampaign): GraphProjection | null {
-  return graphs(open.document)[0] ?? null;
+  return graphs(open.document).find((graph) => graph.kind === "story") ?? null;
 }
 
 /** What the editor and canvas are built from: the scenes, their text fields and their transitions. */
@@ -813,6 +821,7 @@ function buildEditor(open: OpenCampaign): void {
   renderGraph();
   renderMap();
   tableView.render(open);
+  chainView.render(open);
   updateTitle();
 }
 

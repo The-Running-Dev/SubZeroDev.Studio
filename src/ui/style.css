@@ -190,6 +190,46 @@ button.message {
   user-select: none;
 }
 
+#chains {
+  margin-top: 16px;
+}
+
+#chains .canvas {
+  overflow: auto;
+  max-height: 40vh;
+  margin-top: 8px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+#chain-canvas {
+  display: block;
+}
+
+#chain-canvas line {
+  stroke: color-mix(in srgb, currentColor 35%, transparent);
+  stroke-width: 1;
+}
+
+#chain-canvas g[data-node-id] {
+  cursor: pointer;
+}
+
+#chain-canvas g[data-node-id] rect {
+  fill: Canvas;
+  stroke: color-mix(in srgb, currentColor 50%, transparent);
+}
+
+#chain-canvas g[data-selected="true"] rect {
+  stroke: Highlight;
+  stroke-width: 2;
+}
+
+#chain-canvas text {
+  fill: CanvasText;
+  font-size: 12px;
+  user-select: none;
+}
+
 #editor section[data-selected="true"] h2 {
   color: Highlight;
 }

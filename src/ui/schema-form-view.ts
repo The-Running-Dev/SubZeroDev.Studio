@@ -1,6 +1,7 @@
 // A form drawn from `FormNode`s: one control per scalar, a fieldset per object, array, record and union,
 // nested as deep as the value is (S15.1). Every change is one edit; adding and removing a value are one
-// each (S15.3). The form is rebuilt only when its shape changes, and then keeps the author's cursor.
+// each (S15.3). The form is rebuilt only when its shape changes, and then keeps the author's cursor. A field
+// that names another row is a list of that table's ids (S16.2).
 import { valueAt } from "../document/patch.js";
 import type { Edit, OpenCampaign, PortableCampaign } from "../shared/contract.js";
 import { textAt } from "./fields.js";
@@ -26,11 +27,16 @@ type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 const CONTAINERS = new Set(["object", "array", "record", "union"]);
 
-export function createSchemaForm(container: HTMLElement, schema: unknown, edits: FormEdits): SchemaForm {
+/** The ids a reference field at `at` offers, or null when the value there names no row. */
+export type ReferenceIds = (document: PortableCampaign, at: string) => readonly string[] | null;
+
+export function createSchemaForm(container: HTMLElement, schema: unknown, edits: FormEdits, references: ReferenceIds = () => null): SchemaForm {
   let shape = "";
   let legend: HTMLLegendElement | null = null;
   /** The scalar controls, with the node each shows. */
   const bound: { node: FormNode; control: Control }[] = [];
+  /** The document the form is being drawn from. */
+  let drawing: PortableCampaign | null = null;
 
   function clear(): void {
     shape = "";
@@ -50,6 +56,7 @@ export function createSchemaForm(container: HTMLElement, schema: unknown, edits:
     const cursor = focused();
     shape = next;
     bound.length = 0;
+    drawing = document;
     const set = fieldset(rootAt);
     legend = window.document.createElement("legend");
     legend.textContent = caption;
@@ -142,6 +149,12 @@ export function createSchemaForm(container: HTMLElement, schema: unknown, edits:
         return input;
       }
       case "text": {
+        if (drawing !== null && references(drawing, node.at) !== null) {
+          const select = window.document.createElement("select");
+          select.dataset.reference = "true";
+          select.addEventListener("change", () => plain(select.value === "" && !node.required ? undefined : select.value));
+          return select;
+        }
         const input = window.document.createElement("input");
         input.addEventListener("input", () => plain(input.value === "" && !node.required ? undefined : input.value));
         return input;
@@ -184,22 +197,25 @@ export function createSchemaForm(container: HTMLElement, schema: unknown, edits:
       (control as HTMLInputElement).checked = value === true;
       return;
     }
-    if (node.kind === "enum") {
-      const select = control as HTMLSelectElement;
-      const text = typeof value === "string" ? value : "";
-      const offered = [...(node.required ? [] : [""]), ...node.values];
-      // A value the schema does not allow is shown as it is, so the form never reads as another value.
-      if (text !== "" && !node.values.includes(text)) offered.push(text);
-      if (JSON.stringify([...select.options].map((option) => option.value)) !== JSON.stringify(offered)) {
-        select.replaceChildren(
-          ...offered.map((option) => new Option(option === "" ? "(not set)" : node.values.includes(option) ? option : `${option} (not allowed)`, option)),
-        );
-      }
-      select.value = text;
-      return;
-    }
+    if (node.kind === "enum") return choose(control as HTMLSelectElement, node, value, node.values, "not allowed");
+    if (control instanceof HTMLSelectElement) return choose(control, node, value, references(document, node.at) ?? [], "no such row");
+
     if (node.kind === "text" || node.kind === "number") return set(control, value === undefined ? "" : String(value));
     set(control, value === undefined ? "" : JSON.stringify(value, null, 2));
+  }
+
+  /**
+   * Offers `values` in `select` and selects the document's value. A value not among them is shown as it is,
+   * marked `why`, so the form never reads as another value; an optional or empty one can be "(not set)".
+   */
+  function choose(select: HTMLSelectElement, node: FormNode, value: unknown, values: readonly string[], why: string): void {
+    const text = typeof value === "string" ? value : "";
+    const offered = [...(node.required && text !== "" ? [] : [""]), ...values];
+    if (text !== "" && !values.includes(text)) offered.push(text);
+    if (JSON.stringify([...select.options].map((option) => option.value)) !== JSON.stringify(offered)) {
+      select.replaceChildren(...offered.map((option) => new Option(option === "" ? "(not set)" : values.includes(option) ? option : `${option} (${why})`, option)));
+    }
+    select.value = text;
   }
 
   function focus(pointer: string): boolean {
