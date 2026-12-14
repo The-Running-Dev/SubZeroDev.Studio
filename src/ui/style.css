@@ -56,7 +56,9 @@ main {
 }
 
 #balance-runs th,
-#balance-runs td {
+#balance-runs td,
+#balance-summaries th,
+#balance-summaries td {
   padding: 2px 8px;
   text-align: left;
   border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);

@@ -58,6 +58,31 @@ describe("the balancing view", () => {
     });
   });
 
+  it("sums a batch up and judges it against targets that change without a new run (S21.1-S21.4)", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window) => {
+      expect(await window.isDisabled("#balance-target-add")).toBe(true);
+      await window.fill("#balance-seeds", "5");
+      await window.click("#balance-start");
+      await window.waitForFunction(() => document.getElementById("balance-status")?.dataset["state"] === "finished", undefined, { timeout: 60_000 });
+      const findings = await window.textContent("#findings");
+      const cells = await window.$$eval("#balance-summaries tr:nth-child(2) td", (all) => all.map((cell) => cell.textContent ?? ""));
+      expect(cells.slice(0, 2)).toEqual(["Steps taken", "5"]);
+
+      await window.click("#balance-target-add");
+      const counts = () => window.textContent("#balance-targets span");
+      await window.fill("#balance-targets [aria-label=Minimum]", "0");
+      expect(await counts()).toBe("5 met, 0 missed, 0 no value");
+      await window.fill("#balance-targets [aria-label=Minimum]", "1000000");
+      expect(await counts()).toBe("0 met, 5 missed, 0 no value");
+      await window.selectOption("#balance-targets select", "ending");
+      await window.fill("#balance-targets [aria-label=Ending]", "nowhere");
+      expect(await counts()).toMatch(/^0 met, \d+ missed, \d+ no value$/);
+
+      expect(await window.textContent("#findings")).toBe(findings);
+      expect(await window.isEnabled("#playtest-start")).toBe(true);
+    });
+  });
+
   it("cancels a batch, keeps its runs and ignores an old batch's events (S20.1, S20.5)", { timeout: 120_000 }, async () => {
     await withSimulation(async (window, _path, app) => {
       await window.fill("#balance-seeds", "1000");

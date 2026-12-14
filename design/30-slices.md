@@ -441,7 +441,7 @@ Acceptance:
 Out of scope: pausing and resuming a batch.
 
 ## S21 — Judge a batch against targets
-Status: todo
+Status: done
 Delivers: An author says what a good result looks like and sees how many runs meet it, with the spread of each
           number.
 Touches: `ui` (targets in the setup, summaries)
