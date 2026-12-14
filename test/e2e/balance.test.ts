@@ -22,6 +22,8 @@ async function withSimulation(body: (window: Page, path: string, app: ElectronAp
   try {
     await app.evaluate(({ dialog }, opened) => {
       dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [opened] })) as typeof dialog.showOpenDialog;
+      // Closing a window with unsaved changes asks; answer "Discard" so the app can close.
+      dialog.showMessageBoxSync = (() => 0) as typeof dialog.showMessageBoxSync;
     }, path);
     const window = await app.firstWindow();
     await window.click("#open");
