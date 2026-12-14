@@ -4,6 +4,26 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-14 — Balancing is a bounded experiment runner, and results are kept only by export
+
+Context: the brief names balancing tools second and gives them no criteria. Engine 0.19.0 plays one session at a time through `createPlaytest`; nothing chooses moves automatically. The design is in `10-design.md`, the signatures in `20-contract.md`.
+
+Chosen: Studio runs isolated seeded sessions in a separate process per batch, with two policies: a seeded random choice among the moves the engine offers, and a script recorded from a playtest. It shows a fixed set of engine-reported metrics per kind, their spread, and the author's targets. One proposed number change can be compared on the same seeds and accepted as one undoable edit. Results stay in memory; a report can be exported. The campaign format does not change.
+
+Rejected: a reusable policy platform with sweeps, queues and saved history, because nothing needs it yet. Replaying recorded playtests only, because it explores nothing on its own. A single policy, because random play alone cannot test a route the author cares about and a script alone cannot explore. Saved result history, because it is a format to keep reading. A batch API in the engine, because it would not decide who chooses moves.
+
+---
+
+### 2026-12-14 — The first balancing release covers all three kinds, and this is its bar
+
+Context: the brief says balancing criteria are defined when its turn comes. The author approved these on 2026-12-14. The brief is unchanged.
+
+Chosen: for simulation, world-graph and story-graph alike, built in that order: the author runs a seeded batch offline without editing JSON or code; sees every run, failed and cut-off ones included; compares one proposed number change on the same seeds; accepts it as one undoable edit or discards it; and gets the same results from the same inputs.
+
+Rejected: a release without the comparison, because the author would re-run and compare by hand. A release with simulation only, or with story-graph left out.
+
+---
+
 ### 2026-12-13 — S14.4's invalid placement rule is the one the schema rejects, and is proved under Node
 
 Context: engine 0.19.0 does not check placement rules when content loads. A rule that names an unknown terrain or zone passes `buildValidatedContentRegistry`. It shows up only when a scenario places the definition, as `placement_terrain_unsuitable` at that placement (`ruleAllows` in `spatial.ts`). So the only finding at a rule's own field is the schema's. The window cannot show one: an open refuses a file the schema rejects (`not-a-campaign`), and the forms cannot create one, since an edit that changes a value's type is refused and an enum offers only its values.
@@ -467,5 +487,4 @@ Rejected: A Studio format of its own, which would need a second converter and a 
 ## Open
 
 - The AI assistant's provider and dependency, deferred to its own design.
-- The balancing tools' criteria, deferred to their own design.
 - Signing on Windows and macOS, to revisit before Studio is handed to writers who don't code.

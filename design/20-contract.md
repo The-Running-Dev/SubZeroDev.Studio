@@ -31,8 +31,8 @@ Each one names the module that keeps it, and each can be checked by an assertion
     returned no `error`. `reachability` runs only for `kindId: "story-graph"`. — `engine-host`
 11. **No rule of Studio's own.** Every `error` finding comes from the JSON parser, the schema
     validator, or an engine function. — `engine-host`
-12. **Playtests need a clean revision.** `startPlaytest` is called only for a revision whose
-    findings contain no `error`. — `shell`
+12. **Playtests need a clean revision.** `startPlaytest` is called, and a batch is started, only
+    for a revision whose findings contain no `error`. — `shell`
 13. **Saves are atomic.** After `saveCampaignFile` returns or throws, the file at the target path
     is either the complete old content or the complete new content. — `files`
 14. **One window per file.** No two windows hold the same normalised path. — `shell`
@@ -52,6 +52,26 @@ Each one names the module that keeps it, and each can be checked by an assertion
 20. **Studio offers what exists.** The map editor builds a map or placement edit only with
     definition and terrain ids that the current document defines. No map or placement edit adds
     a terrain, building or scenery definition. — `ui`
+21. **Balancing proposes only.** Starting, running, finishing, cancelling or exporting a batch
+    leaves `document`, `revision`, `dirty`, the undo history and the campaign file as they were.
+    — `ui`
+22. **Accepting is one edit on its own base.** A candidate is applied only through `applyEdit`,
+    and only while the current revision equals the batch's `baseRevision`. — `ui`
+23. **The engine plays every move.** A run's state changes only through `submitAction` and
+    `reportResult`; `experiment` reads only the public projection. — `experiment`
+24. **Runs are isolated.** Every run has its own anonymous session, with no profile read or
+    written, and no session is shared with the playtest. — `experiment`
+25. **Runs repeat.** Equal `BatchRequest`s give equal `RunRecord`s, except runs whose reason is
+    `timeout`. No record holds a time or a session id. — `experiment`
+26. **Every run is accounted for.** In a finished batch each arm has exactly one record per seed,
+    and every summary and target count covers all of them; a missing metric is absent, never
+    zero. — `ui`
+27. **Both arms are alike.** Base and candidate use the same seeds, policy, step limit and host
+    results, and differ only by the candidate's one number. — `experiment`
+28. **No host result is invented.** `reportResult` is called only with values from the setup or
+    the script. — `experiment`
+29. **Measurements are not findings.** Nothing balancing produces is a `Finding` or changes
+    whether a campaign may be saved or played. — `ui`
 
 ## Public surface
 
@@ -277,6 +297,8 @@ function writeRecovery(key: string, campaignPath: string | null, document: Porta
 function listRecovery(): Promise<readonly RecoveryEntry[]>;
 function deleteRecovery(key: string): Promise<void>;
 
+function writeReport(path: string, report: BalanceReport): Promise<Result<void, FileError>>;
+
 function readSettings(): Promise<Settings>;
 function writeSettings(settings: Settings): Promise<Result<void, FileError>>;
 ```
@@ -301,6 +323,7 @@ interface EngineHost {
   playtestReport(windowId: string, report: ResultReport):
     Promise<Result<PlaytestView, PlaytestError>>;
   stopPlaytest(windowId: string): Promise<void>;
+  playtestScript(windowId: string): Promise<Result<Script, PlaytestError>>;
   readonly engineVersion: string;
   readonly schemaEngineVersion: string;
 }
@@ -328,6 +351,80 @@ host member is added for it.
 `findIncludedCampaigns`, and `engine-host` turns each `found: false` entry into an `include`
 finding.
 
+### `experiment`
+
+Runs in its own process, one per batch; `shell` starts it and may kill it at any time. The types
+below are shared: `engine-host`, `files`, `bridge` and `ui` import them, type only, and
+`experiment` imports `Edit` the same way. No module dependency follows from a type import.
+
+```ts
+type ScriptStep =
+  | { readonly kind: "action"; readonly actionId: string; readonly params?: ActionParams }
+  | { readonly kind: "result"; readonly report: ResultReport };
+interface Script { readonly steps: readonly ScriptStep[] }
+
+type Policy =
+  | { readonly kind: "seeded-random" }
+  | { readonly kind: "script"; readonly script: Script };
+
+type Target =
+  | { readonly metricId: string; readonly min?: number; readonly max?: number }
+  | { readonly metricId: "ending"; readonly equals: string };
+
+interface ExperimentSetup {
+  readonly policy: Policy;
+  readonly seeds: readonly string[];     // 1 to 1000, unique
+  readonly stepLimit: number;            // 1 to 10000
+  readonly targets: readonly Target[];
+  readonly hostResults: Readonly<Record<string /* resultId */, ActionParams>>;
+}
+
+interface Candidate {
+  readonly edit: Edit;                   // one `replace`, a number by a number
+  readonly before: number;
+  readonly after: number;
+}
+
+interface BatchRequest {
+  readonly batchId: string;
+  readonly baseRevision: Revision;
+  readonly base: PortableCampaign;
+  readonly candidate: { readonly change: Candidate; readonly document: PortableCampaign } | null;
+  readonly included: readonly PortableCampaign[];
+  readonly setup: ExperimentSetup;
+}
+
+type Arm = "base" | "candidate";
+type RunStatus = "completed" | "cut-off" | "stuck" | "diverged" | "blocked" | "failed";
+
+interface RunRecord {
+  readonly arm: Arm;
+  readonly seed: string;
+  readonly status: RunStatus;
+  readonly reason: string | null;        // why, for every status but `completed`
+  readonly steps: readonly ScriptStep[]; // what was submitted and accepted
+  readonly refusals: readonly { readonly step: number; readonly actionId: string; readonly code: string }[];
+  readonly ending: string | null;
+  readonly metrics: Readonly<Record<string /* metricId */, number>>; // absent: unavailable
+}
+
+interface MetricInfo { readonly id: string; readonly label: string; readonly unit: string | null }
+
+type BatchEvent =
+  | { readonly kind: "started"; readonly batchId: string; readonly metrics: readonly MetricInfo[]; readonly notExercised: readonly string[] }
+  | { readonly kind: "run"; readonly batchId: string; readonly record: RunRecord }
+  | { readonly kind: "finished"; readonly batchId: string }
+  | { readonly kind: "cancelled"; readonly batchId: string }
+  | { readonly kind: "failed"; readonly batchId: string; readonly error: BalanceError };
+
+function runBatch(request: BatchRequest, emit: (event: BatchEvent) => void, skip?: number): Promise<void>;
+```
+
+`skip` is the number of runs already recorded, for the process that takes over after a timeout.
+Runs are emitted seed by seed, base before candidate. `experiment` never emits `cancelled`;
+`shell` does, after killing the process. Each of its messages within a run resets the 30-second
+time budget that `shell` watches.
+
 ### `bridge`: `StudioApi`
 
 The only object a window can call. Every method returns a `Result`; none throws across the
@@ -349,6 +446,11 @@ interface StudioApi {
   writeRecovery(document: PortableCampaign): Promise<Result<void, StudioError>>;
   onExternalChange(listener: (dirtyOnDisk: true) => void): () => void;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+  playtestScript(): Promise<Result<Script, StudioError>>;
+  startBatch(request: BatchRequest): Promise<Result<void, StudioError>>;
+  cancelBatch(batchId: string): Promise<void>;
+  onBatchEvent(listener: (event: BatchEvent) => void): () => void;
+  exportReport(report: BalanceReport): Promise<Result<{ readonly path: string } | null, StudioError>>; // null: dialog cancelled
 }
 
 interface OpenedCampaign {
@@ -419,6 +521,24 @@ interface Settings {
 ```
 
 A missing or unreadable settings file gives the defaults: no recent files and default bounds.
+
+### Balance report — `<name>.balance.json`, written only on export
+
+```ts
+interface BalanceReport {
+  readonly studioBalanceReport: 1;
+  readonly engineVersion: string;
+  readonly baseDigest: string;           // digestPortableCampaign of `request.base`
+  readonly exportedAt: string;           // ISO 8601, UTC
+  readonly outcome: "finished" | "cancelled" | "failed";
+  readonly request: BatchRequest;
+  readonly metrics: readonly MetricInfo[];
+  readonly notExercised: readonly string[];
+  readonly records: readonly RunRecord[];
+}
+```
+
+Studio writes it and never reads it. A batch still running cannot be exported.
 
 ## Error semantics
 
@@ -497,12 +617,34 @@ type PlaytestError =
 | `engine-failed` | The engine throws during a playtest | No | End the playtest; show the message |
 | `host-unavailable` | The `engine-host` process is down | Yes, once automatically, then by the author | Show "checks are not running" with a retry |
 
+### `experiment` — `BalanceError`
+
+A problem inside one run is that run's `status` and `reason`, not an error.
+
+```ts
+type BalanceError =
+  | { readonly kind: "not-valid"; readonly findings: readonly Finding[] }
+  | { readonly kind: "bad-setup"; readonly field: string }
+  | { readonly kind: "busy" }
+  | { readonly kind: "engine-failed"; readonly message: string }
+  | { readonly kind: "process-lost" };
+```
+
+| Error | Raised when | Retryable | Caller does |
+|---|---|---|---|
+| `not-valid` | The base or candidate has findings with errors | No | Show them; no batch starts |
+| `bad-setup` | A setup value is outside its limits, or the candidate is not one number replacing one number | No | Point at the field |
+| `busy` | The window already has a running batch | Yes, after it ends | Offer to cancel it |
+| `engine-failed` | Building the campaign for a batch throws | No | Show the message |
+| `process-lost` | The batch's process exits without finishing | Yes, by the author | Keep the records received; offer to start again |
+
 ### `bridge` — `StudioError`
 
 ```ts
 type StudioError =
   | { readonly kind: "file"; readonly error: FileError }
   | { readonly kind: "playtest"; readonly error: PlaytestError }
+  | { readonly kind: "balance"; readonly error: BalanceError }
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
   | { readonly kind: "already-open"; readonly path: string };
 ```
@@ -511,6 +653,7 @@ type StudioError =
 |---|---|---|---|
 | `file` | A `files` call failed | As the wrapped error | As the wrapped error |
 | `playtest` | An `engine-host` playtest call failed | As the wrapped error | As the wrapped error |
+| `balance` | Starting a batch failed | As the wrapped error | As the wrapped error |
 | `not-a-campaign` | Opening a file whose parse or schema stage has errors | No | Show the findings in a read-only list |
 | `already-open` | Opening a path that another window holds | No | Nothing; `shell` has focused that window |
 
@@ -524,5 +667,8 @@ The design does not yet determine these signatures:
 2. **Simulation table descriptors.** `TableProjection` names a table by pointer; the form's
    column types, enums and references come from the vendored schema. The shape of the
    descriptor that the form generator reads is decided in `/plan`.
-3. **The balancing tools and the AI assistant.** Both are later tools. Their surfaces are not
-   designed here; the contract commits them only to `Edit` and `EngineHost`.
+3. **The AI assistant.** A later tool. Its surface is not designed here; the contract commits it
+   only to `Edit` and `EngineHost`.
+4. **Kind adapters.** How each adapter derives parameter values from a kind's projection, the
+   metric ids, and which view field each reads are not verified against engine 0.19.0. The first
+   balancing slice of each kind pins them by test.
