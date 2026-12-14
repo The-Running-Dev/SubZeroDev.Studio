@@ -130,6 +130,13 @@ export function createBalanceView(
     for (const text of cells) line.appendChild(document.createElement(cell)).textContent = text;
     return line;
   };
+  /** The shared file messages speak of reading, so a refused export says its own. */
+  const notWritten = (error: Parameters<typeof describeError>[0]): string => {
+    if (error.kind !== "file") return describeError(error);
+    const failed = error.error;
+    if (failed.kind === "io" && failed.code === "OPEN_CAMPAIGN") return `A report cannot replace the open campaign ${failed.path}.`;
+    return `Studio could not write ${failed.path} (${failed.kind === "io" ? failed.code : failed.kind}).`;
+  };
   const shown = (): Target[] => rows.flatMap(({ read }) => read() ?? []);
   const arms = (): readonly Arm[] => (batch?.request.candidate ? ["base", "candidate"] : ["base"]);
   const of = (arm: Arm): RunRecord[] => records.filter((record) => record.arm === arm);
@@ -359,7 +366,8 @@ export function createBalanceView(
         baseDigest,
         exportedAt: new Date().toISOString(),
         outcome,
-        request: exporting.request,
+        // Targets change without a new run, so the report holds the ones on screen.
+        request: { ...exporting.request, setup: { ...exporting.request.setup, targets: shown() } },
         metrics: measured,
         notExercised,
         records,
@@ -367,8 +375,11 @@ export function createBalanceView(
       .then((written) => {
         // Another batch is on screen by now, or the dialog was cancelled.
         if (batch !== exporting) return;
-        if (!written.ok) exported.textContent = describeError(written.error);
+        if (!written.ok) exported.textContent = notWritten(written.error);
         else if (written.value !== null) exported.textContent = `Report written to ${written.value.path}`;
+      })
+      .catch((error: unknown) => {
+        if (batch === exporting) exported.textContent = `Studio could not write the report: ${error instanceof Error ? error.message : String(error)}`;
       });
   });
   discard.addEventListener("click", () => {

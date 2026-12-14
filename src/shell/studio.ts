@@ -206,7 +206,12 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     if (!played.ok) return played;
     const window = BrowserWindow.fromWebContents(event.sender);
     const suggested = suggestedFileName(report.request.base).replace(/(\.campaign)?\.json$/, ".balance.json");
-    const path = window ? await chooseReportWithDialog(window, suggested) : null;
+    let path: string | null;
+    try {
+      path = window ? await chooseReportWithDialog(window, suggested) : null;
+    } catch (error) {
+      return { ok: false, error: { kind: "file", error: { kind: "io", path: suggested, code: error instanceof Error ? error.message : String(error) } } };
+    }
     if (path === null) return { ok: true, value: null };
     // A report never replaces a campaign a window has open (S24.5).
     if (BrowserWindow.getAllWindows().some((open) => samePath(files.pathOf(open.webContents.id), path))) {

@@ -77,15 +77,19 @@ describe("the balancing view", () => {
       // Nor can the open campaign.
       await chooseToSave(app, path);
       await window.click("#balance-export");
-      await window.waitForFunction(() => document.getElementById("balance-export-status")?.textContent?.includes("OPEN_CAMPAIGN"), undefined, { timeout: 30_000 });
+      await window.waitForFunction(() => document.getElementById("balance-export-status")?.textContent?.includes("cannot replace the open campaign"), undefined, { timeout: 30_000 });
       expect(readFileSync(path)).toEqual(bytes);
 
+      // A target added after the run is in the report.
+      await window.click("#balance-target-add");
+      await window.fill("#balance-targets [aria-label=Minimum]", "1");
       await chooseToSave(app, report);
       await window.click("#balance-export");
       await window.waitForFunction(() => document.getElementById("balance-export-status")?.textContent?.startsWith("Report written"), undefined, { timeout: 30_000 });
       expect(readFileSync(path)).toEqual(bytes);
       const saved = JSON.parse(readFileSync(report, "utf8")) as BalanceReport;
       expect(saved.studioBalanceReport).toBe(1);
+      expect(saved.request.setup.targets).toEqual([{ metricId: expect.any(String), min: 1 }]);
       expect(saved.outcome).toBe("finished");
       expect(saved.records.map((record) => record.seed)).toEqual(["1", "2", "3"]);
       expect(new Date(saved.exportedAt).toISOString()).toBe(saved.exportedAt);
