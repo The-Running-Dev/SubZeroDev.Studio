@@ -87,7 +87,7 @@ async function run(
   document: PortableCampaign,
   included: readonly PortableCampaign[],
   seed: string,
-  { stepLimit, hostResults }: ExperimentSetup,
+  { stepLimit, hostResults, policy }: ExperimentSetup,
 ): Promise<RunRecord> {
   const steps: ScriptStep[] = [];
   const refusals: { step: number; actionId: string; code: string }[] = [];
@@ -114,6 +114,24 @@ async function run(
       if (steps.length >= stepLimit) return record("cut-off", "step-limit");
       const pending = await playtest.sessions.pendingResult(sessionId);
       const step = steps.length;
+      if (policy.kind === "script") {
+        // The route is replayed as it was played; a refused entry ends the run, never skipped.
+        const next = policy.script.steps[step];
+        if (next === undefined) return record("cut-off", "script-ran-out");
+        const result =
+          next.kind === "action"
+            ? (await playtest.client.submitAction(sessionId, next.actionId, next.params)).value
+            : // A ticket belongs to the session that waits, not to the one the route was played in.
+              await playtest.sessions.reportResult(sessionId, { ...next.report, ticket: pending?.ticket ?? next.report.ticket });
+        if (!result.ok) {
+          const code = result.errors[0]?.code ?? "refused";
+          refusals.push({ step, actionId: next.kind === "action" ? next.actionId : next.report.resultId, code });
+          return record("diverged", `step ${step + 1}: ${code}`);
+        }
+        steps.push(next.kind === "action" ? next : { kind: "result", report: { ...next.report, ticket: pending?.ticket ?? next.report.ticket } });
+        scene = result.scene ?? (await playtest.client.getScene(sessionId)).value;
+        continue;
+      }
       if (pending) {
         // Only what the setup supplies is ever reported (invariant 28).
         const { resultId, ticket } = pending;

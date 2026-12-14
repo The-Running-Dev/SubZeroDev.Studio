@@ -346,6 +346,8 @@ export interface StudioApi {
   onOpenPath(listener: (path: string) => void): () => void;
   /** Not in the contract: starts the engine host again after it stopped, from the window's retry button. */
   restartChecks(): Promise<void>;
+  /** The moves and reported results of the window's playtest, to replay in a batch. */
+  playtestScript(): Promise<Result<Script, StudioError>>;
   /** Starts a batch of runs; its records arrive at `onBatchEvent`. */
   startBatch(request: BatchRequest): Promise<Result<void, StudioError>>;
   cancelBatch(batchId: string): Promise<void>;

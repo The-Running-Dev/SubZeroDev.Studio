@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { fromPortable, type ActionParams, type PendingResult, type PortableCampaign } from "@the-running-dev/game-engine";
 import { createPlaytest } from "@the-running-dev/game-engine/authoring";
 import { Playtests } from "../src/engine-host/playtest.ts";
-import type { PlaytestView, Result, PlaytestError } from "../src/shared/contract.ts";
+import { runBatch } from "../src/experiment/runner.ts";
+import type { BatchRequest, PlaytestView, Result, PlaytestError, RunRecord, Script } from "../src/shared/contract.ts";
 import { readHollowMoon } from "./support.ts";
 
 const SEED = "studio-s4";
@@ -95,6 +96,80 @@ describe("playtests", () => {
     }
     expect(view.scene.status).toBe("ended");
     expect(view.scene.body).toEqual(ended.value.body);
+  });
+
+  /** Plays `ROUTE` in a playtest, with a refused action in the middle that is no part of it. */
+  async function played(): Promise<{ script: Script; view: PlaytestView }> {
+    const playtests = new Playtests();
+    let view = value(await playtests.start(WINDOW, 0, hollowMoon(), [], SEED));
+    for (const step of ROUTE) {
+      if ("act" in step) {
+        expect((await playtests.act(WINDOW, "no-such-action")).ok).toBe(false);
+        view = value(await playtests.act(WINDOW, step.act, step.params));
+      } else {
+        const pending = view.pending!;
+        view = value(await playtests.report(WINDOW, { resultId: pending.resultId, ticket: pending.ticket, values: step.report(pending) }));
+      }
+    }
+    const script = playtests.script(WINDOW);
+    if (!script.ok) throw new Error(script.error.kind);
+    return { script: script.value, view };
+  }
+
+  async function replayed(script: Script, seeds: readonly string[] = [SEED], candidate = false): Promise<RunRecord[]> {
+    const request: BatchRequest = {
+      batchId: "batch",
+      baseRevision: 0,
+      base: hollowMoon(),
+      // The arms differ in nothing: what matters is that the route runs as each.
+      candidate: candidate ? { change: { edit: { label: "Change", operations: [] }, before: 0, after: 0 }, document: hollowMoon() } : null,
+      included: [],
+      setup: { policy: { kind: "script", script }, seeds, stepLimit: 100, targets: [], hostResults: {} },
+    };
+    const records: RunRecord[] = [];
+    await runBatch(request, (event) => {
+      if (event.kind === "run") records.push(event.record);
+    });
+    return records;
+  }
+
+  it("S23.1: the script holds the accepted moves and reported results, in order", async () => {
+    const { script } = await played();
+    expect(script.steps.map((step) => (step.kind === "action" ? step.actionId : step.report.resultId))).toEqual(["import", "travel-road", "wave", "travel-forest", "wave"]);
+    expect(new Playtests().script(WINDOW)).toEqual({ ok: false, error: { kind: "no-playtest" } });
+  });
+
+  it("S23.2: run with the playtest's seed, the script gives its ending", async () => {
+    const { script, view } = await played();
+    expect(view.scene.status).toBe("ended");
+    const [record] = await replayed(script);
+    expect([record!.status, record!.reason]).toEqual(["completed", null]);
+    expect(record!.ending).toBe("fallen");
+    expect(record!.metrics["steps"]).toBe(script.steps.length);
+    expect(record!.steps.map((step) => step.kind)).toEqual(script.steps.map((step) => step.kind));
+  });
+
+  it("S23.3: a refused move ends the run as diverged, naming the step and the code, and nothing follows", async () => {
+    const { script } = await played();
+    const broken: Script = { steps: [script.steps[0]!, { kind: "action", actionId: "no-such-action" }, ...script.steps.slice(1)] };
+    const [record] = await replayed(broken);
+    expect(record!.status).toBe("diverged");
+    expect(record!.refusals).toHaveLength(1);
+    expect(record!.reason).toBe(`step 2: ${record!.refusals[0]!.code}`);
+    expect(record!.steps).toHaveLength(1);
+  });
+
+  it("S23.4: a script that runs out before the game ends gives cut-off", async () => {
+    const { script } = await played();
+    const [record] = await replayed({ steps: script.steps.slice(0, 2) });
+    expect([record!.status, record!.reason]).toEqual(["cut-off", "script-ran-out"]);
+  });
+
+  it("S23.5: a script runs as both arms of a comparison", async () => {
+    const { script } = await played();
+    const records = await replayed(script, [SEED, "another"], true);
+    expect(records.map((record) => `${record.seed} ${record.arm}`)).toEqual([`${SEED} base`, `${SEED} candidate`, "another base", "another candidate"]);
+    expect(records[0]!.ending).toBe(records[1]!.ending);
   });
 
   it("S4.4: restarting plays the revision it is given, and the running playtest is replaced", async () => {

@@ -26,6 +26,7 @@ async function withSimulation(body: (window: Page, path: string, app: ElectronAp
       dialog.showMessageBoxSync = (() => 0) as typeof dialog.showMessageBoxSync;
     }, path);
     const window = await app.firstWindow();
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((shown) => shown.isVisible()))).toEqual([false]);
     await window.click("#open");
     await window.click("#balance-panel summary");
     await window.waitForSelector("#balance-start:enabled", { timeout: 60_000 });
@@ -126,6 +127,27 @@ describe("the balancing view", () => {
       });
       await window.waitForFunction((expected) => document.body.dataset["revision"] === expected, start);
       expect(await label()).toBe(before);
+    });
+  });
+
+  it("replays the route played in the playtest over every seed (S23.1, S23.4)", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window) => {
+      await window.click("#balance-record");
+      await window.waitForFunction(() => document.getElementById("balance-route")?.textContent?.startsWith("No playtest is running"));
+      expect(await window.$eval("#balance-policy option[value=script]", (option) => (option as HTMLOptionElement).disabled)).toBe(true);
+
+      await window.click("#playtest-start");
+      await window.click("#playtest-actions button:enabled >> nth=0");
+      await window.waitForTimeout(500);
+      await window.click("#balance-record");
+      await window.waitForFunction(() => document.getElementById("balance-route")?.textContent?.startsWith("Route:"));
+      expect(await window.inputValue("#balance-policy")).toBe("script");
+
+      await window.fill("#balance-seeds", "3");
+      await window.click("#balance-start");
+      await window.waitForFunction(() => ["finished", "failed"].includes(document.getElementById("balance-status")?.dataset["state"] ?? ""), undefined, { timeout: 60_000 });
+      expect(await window.textContent("#balance-status")).toBe("Finished: 3 of 3 runs.");
+      expect(await window.$$eval("#balance-runs td:nth-child(3)", (cells) => cells.map((cell) => cell.textContent))).toEqual(Array(3).fill("script-ran-out"));
     });
   });
 

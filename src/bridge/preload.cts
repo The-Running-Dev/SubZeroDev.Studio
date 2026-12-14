@@ -15,6 +15,7 @@ const studio: StudioApi = {
   playtestAct: (actionId, params) => ipcRenderer.invoke("studio:playtest-act", actionId, params),
   playtestReport: (report) => ipcRenderer.invoke("studio:playtest-report", report),
   stopPlaytest: () => ipcRenderer.invoke("studio:stop-playtest"),
+  playtestScript: () => ipcRenderer.invoke("studio:playtest-script"),
   writeLayout: (layout) => ipcRenderer.invoke("studio:write-layout", layout),
   writeRecovery: (document, campaignPath) => ipcRenderer.invoke("studio:write-recovery", document, campaignPath),
   nextRecovery: (answer) => ipcRenderer.invoke("studio:next-recovery", answer),

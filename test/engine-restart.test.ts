@@ -23,6 +23,9 @@ class FakeHost implements EngineHost {
   playtestReport() {
     return this.startPlaytest();
   }
+  playtestScript() {
+    return Promise.resolve({ ok: false, error: { kind: "no-playtest" } } as const);
+  }
   stopPlaytest() {
     return Promise.resolve();
   }

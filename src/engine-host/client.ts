@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { utilityProcess, type UtilityProcess } from "electron";
 import { ENGINE_VERSION } from "@the-running-dev/game-engine";
-import type { ActionParams, CheckResult, IncludeResolution, PlaytestError, PlaytestView, PortableCampaign, Result, ResultReport, Revision } from "../shared/contract.js";
+import type { Script, ActionParams, CheckResult, IncludeResolution, PlaytestError, PlaytestView, PortableCampaign, Result, ResultReport, Revision } from "../shared/contract.js";
 import type { HostReply, HostRequest } from "./protocol.js";
 import { CAMPAIGN_SCHEMA_URL } from "./schema.js";
 import { schemaEngineVersion } from "./versions.js";
@@ -18,6 +18,7 @@ export interface EngineHost {
   playtestAct(windowId: number, actionId: string, params?: ActionParams): Promise<PlaytestResult>;
   playtestReport(windowId: number, report: ResultReport): Promise<PlaytestResult>;
   stopPlaytest(windowId: number): Promise<void>;
+  playtestScript(windowId: number): Promise<Result<Script, PlaytestError>>;
   dispose(): void;
 }
 
@@ -86,6 +87,11 @@ export function startEngineHost(onExit?: () => void): EngineHost {
     },
     playtestReport(windowId, report) {
       return playtest({ id: nextId++, type: "playtest-report", windowId, report });
+    },
+    async playtestScript(windowId) {
+      const id = nextId++;
+      const reply = await send({ id, type: "playtest-script", windowId }, () => ({ id, type: "script", result: { ok: false, error: { kind: "host-unavailable" } } }));
+      return reply.type === "script" ? reply.result : { ok: false, error: { kind: "engine-failed", message: `Unexpected reply "${reply.type}".` } };
     },
     async stopPlaytest(windowId) {
       const id = nextId++;
