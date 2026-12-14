@@ -1,6 +1,6 @@
 // The balancing view: the author sets how many seeds and how long a run may be, starts a batch and
 // sees every run as it arrives. It only reads the campaign: a batch changes nothing in it.
-import type { ActionParams, Arm, BatchEvent, BatchRequest, Edit, Finding, MetricInfo, OpenCampaign, PortableCampaign, Revision, RunRecord, Script, StudioApi, Target } from "../shared/contract.js";
+import type { ActionParams, Arm, BalanceReport, BatchEvent, BatchRequest, Edit, Finding, MetricInfo, OpenCampaign, PortableCampaign, Revision, RunRecord, Script, StudioApi, Target } from "../shared/contract.js";
 import { candidateOf, contentNumbers, differences, holderOf } from "./candidate.js";
 import { judge, summarize, toTarget } from "./summaries.js";
 
@@ -48,7 +48,7 @@ export interface BalanceView {
 }
 
 export function createBalanceView(
-  studio: Pick<StudioApi, "startBatch" | "cancelBatch" | "onBatchEvent" | "playtestScript">,
+  studio: Pick<StudioApi, "startBatch" | "cancelBatch" | "onBatchEvent" | "playtestScript" | "exportReport">,
   describeError: (error: Extract<Awaited<ReturnType<StudioApi["startBatch"]>>, { ok: false }>["error"]) => string,
   /** Makes the edit as one undo step, if the campaign is still at `revision`. */
   accept: (edit: Edit, revision: Revision) => void,
@@ -75,6 +75,8 @@ export function createBalanceView(
   const acceptButton = element<HTMLButtonElement>("balance-accept");
   const discard = element<HTMLButtonElement>("balance-discard");
   const stale = element<HTMLParagraphElement>("balance-stale");
+  const exportButton = element<HTMLButtonElement>("balance-export");
+  const exported = element<HTMLSpanElement>("balance-export-status");
   const problems = element<HTMLUListElement>("balance-candidate-findings");
   const differs = element<HTMLTableElement>("balance-differences");
   const host = element<HTMLLabelElement>("balance-host");
@@ -90,13 +92,14 @@ export function createBalanceView(
   let total = 0;
   let records: RunRecord[] = [];
   /** What the batch on screen started from and tried. */
-  let batch: { readonly revision: Revision; readonly candidate: BatchRequest["candidate"] } | null = null;
+  let batch: { readonly revision: Revision; readonly request: BatchRequest } | null = null;
   /** The route the author played, kept until another campaign is shown. */
   let route: Script | null = null;
   /** Counts resets, so a route asked for before one is dropped. */
   let resets = 0;
-  /** Whether the batch on screen ran to its end. */
-  let finished = false;
+  /** What the batch on screen said when it started, and how it ended. */
+  let begun: Extract<BatchEvent, { kind: "started" }> | null = null;
+  let outcome: BalanceReport["outcome"] | null = null;
   /** The revision the candidate findings on screen are of. */
   let found: Revision | null = null;
   /** The document whose numbers the change list offers. */
@@ -114,10 +117,11 @@ export function createBalanceView(
   };
   /** Accept and Discard follow the batch: only a finished change to the current revision is kept. */
   const offered = (): void => {
-    const tried = batch !== null && batch.candidate !== null;
+    const tried = batch !== null && batch.request.candidate !== null;
+    exportButton.disabled = batch === null || begun === null || outcome === null;
     const isStale = batch !== null && campaign !== null && campaign.revision !== batch.revision;
     stale.textContent = isStale ? "Stale: the campaign changed since this batch." : "";
-    acceptButton.disabled = !tried || isStale || !finished;
+    acceptButton.disabled = !tried || isStale || outcome !== "finished";
     discard.disabled = !tried;
     if (found !== null && campaign !== null && campaign.revision !== found) problems.replaceChildren();
   };
@@ -127,7 +131,7 @@ export function createBalanceView(
     return line;
   };
   const shown = (): Target[] => rows.flatMap(({ read }) => read() ?? []);
-  const arms = (): readonly Arm[] => (batch?.candidate ? ["base", "candidate"] : ["base"]);
+  const arms = (): readonly Arm[] => (batch?.request.candidate ? ["base", "candidate"] : ["base"]);
   const of = (arm: Arm): RunRecord[] => records.filter((record) => record.arm === arm);
   const judged = (): void => {
     for (const { read, counts } of rows) {
@@ -226,7 +230,9 @@ export function createBalanceView(
   const clear = (): void => {
     records = [];
     batch = null;
-    finished = false;
+    begun = null;
+    outcome = null;
+    exported.textContent = "";
     found = null;
     differs.replaceChildren();
     problems.replaceChildren();
@@ -243,6 +249,7 @@ export function createBalanceView(
     if (event.batchId !== batchId) return;
     switch (event.kind) {
       case "started":
+        begun = event;
         metrics = event.metrics;
         table.appendChild(row(["Seed", ...(arms().length > 1 ? ["Arm"] : []), "Status", "Reason", "Ending", ...metrics.map(heading)], "th"));
         for (const { metric } of rows) offer(metric);
@@ -256,15 +263,17 @@ export function createBalanceView(
         show("running", `${++runs} of ${total} runs…`);
         return;
       case "finished":
-        finished = true;
+        outcome = "finished";
         show("finished", `Finished: ${runs} of ${total} runs.`);
         summed();
         return;
       case "cancelled":
+        outcome = "cancelled";
         show("idle", `Cancelled: incomplete, ${runs} of ${total} runs.`);
         summed();
         return;
       case "failed":
+        outcome = "failed";
         summed();
         show("failed", `${describeError({ kind: "balance", error: event.error })}${runs > 0 ? ` Incomplete, ${runs} of ${total} runs.` : ""}`);
         return;
@@ -300,23 +309,24 @@ export function createBalanceView(
     const seedCount = Number.isInteger(count) ? Math.min(Math.max(0, count), 1001) : 0;
     total = seedCount * (candidate ? 2 : 1);
     clear();
-    batch = { revision: campaign.revision, candidate };
+    const request: BatchRequest = {
+      batchId: id,
+      baseRevision: campaign.revision,
+      base: campaign.document,
+      candidate,
+      included: [],
+      setup: {
+        policy: policy.value === "script" && route !== null ? { kind: "script", script: route } : { kind: "seeded-random" },
+        seeds: Array.from({ length: seedCount }, (_, index) => String(index + 1)),
+        stepLimit: Number(limit.value),
+        targets: shown(),
+        hostResults,
+      },
+    };
+    batch = { revision: campaign.revision, request };
     show("running", "Starting…");
     void studio
-      .startBatch({
-        batchId: id,
-        baseRevision: campaign.revision,
-        base: campaign.document,
-        candidate,
-        included: [],
-        setup: {
-          policy: policy.value === "script" && route !== null ? { kind: "script", script: route } : { kind: "seeded-random" },
-          seeds: Array.from({ length: seedCount }, (_, index) => String(index + 1)),
-          stepLimit: Number(limit.value),
-          targets: shown(),
-          hostResults,
-        },
-      })
+      .startBatch(request)
       .then(
         (started) => {
           if (batchId !== id || started.ok) return;
@@ -335,7 +345,31 @@ export function createBalanceView(
   });
 
   acceptButton.addEventListener("click", () => {
-    if (batch?.candidate) accept(batch.candidate.change.edit, batch.revision);
+    if (batch?.request.candidate) accept(batch.request.candidate.change.edit, batch.revision);
+  });
+  exportButton.addEventListener("click", () => {
+    if (batch === null || begun === null || outcome === null) return;
+    const exporting = batch;
+    const { engineVersion, baseDigest, metrics: measured, notExercised } = begun;
+    exported.textContent = "";
+    void studio
+      .exportReport({
+        studioBalanceReport: 1,
+        engineVersion,
+        baseDigest,
+        exportedAt: new Date().toISOString(),
+        outcome,
+        request: exporting.request,
+        metrics: measured,
+        notExercised,
+        records,
+      })
+      .then((written) => {
+        // Another batch is on screen by now, or the dialog was cancelled.
+        if (batch !== exporting) return;
+        if (!written.ok) exported.textContent = describeError(written.error);
+        else if (written.value !== null) exported.textContent = `Report written to ${written.value.path}`;
+      });
   });
   discard.addEventListener("click", () => {
     if (running && batchId !== null) void studio.cancelBatch(batchId);

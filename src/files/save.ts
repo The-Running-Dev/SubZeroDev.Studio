@@ -14,7 +14,7 @@ export interface SaveFileSystem {
   readonly rm: (path: string) => Promise<void>;
 }
 
-const nodeFileSystem: SaveFileSystem = {
+export const nodeFileSystem: SaveFileSystem = {
   writeFile: (path, text) => fs.writeFile(path, text, { encoding: "utf8", flag: "wx" }),
   rename: (from, to) => fs.rename(from, to),
   rm: (path) => fs.rm(path, { force: true }),

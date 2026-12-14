@@ -488,7 +488,7 @@ Acceptance:
 Out of scope: editing a script step by step, keeping scripts after Studio closes.
 
 ## S24 — Export a report
-Status: todo
+Status: done
 Delivers: An author saves a batch's inputs and results to a file, to keep or to show someone.
 Touches: `files` (`writeReport`), `bridge` (`exportReport`), `shell` (the save dialog), `ui`
 Depends on: S22

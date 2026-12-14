@@ -303,6 +303,21 @@ export type BatchEvent =
   | { readonly kind: "cancelled"; readonly batchId: string }
   | { readonly kind: "failed"; readonly batchId: string; readonly error: BalanceError };
 
+/** What `exportReport` writes. Studio never reads it back. */
+export interface BalanceReport {
+  readonly studioBalanceReport: 1;
+  readonly engineVersion: string;
+  /** digestPortableCampaign of `request.base`. */
+  readonly baseDigest: string;
+  /** ISO 8601, UTC. */
+  readonly exportedAt: string;
+  readonly outcome: "finished" | "cancelled" | "failed";
+  readonly request: BatchRequest;
+  readonly metrics: readonly MetricInfo[];
+  readonly notExercised: readonly string[];
+  readonly records: readonly RunRecord[];
+}
+
 export type MenuCommand =
   | "new-story-graph" | "open" | "save" | "save-as" | "undo" | "redo"
   | "start-playtest" | "stop-playtest" | "close";
@@ -352,4 +367,6 @@ export interface StudioApi {
   startBatch(request: BatchRequest): Promise<Result<void, StudioError>>;
   cancelBatch(batchId: string): Promise<void>;
   onBatchEvent(listener: (event: BatchEvent) => void): () => void;
+  /** Asks where to write the report of the window's last batch. Null when the dialog is cancelled. */
+  exportReport(report: BalanceReport): Promise<Result<{ readonly path: string } | null, StudioError>>;
 }

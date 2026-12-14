@@ -19,6 +19,8 @@ interface Running {
 export class Batches {
   /** Each window's running batch; its process is null while the campaign is being checked. */
   readonly #running = new Map<number, Running>();
+  /** What each window's last batch played with besides its request's own campaign. */
+  readonly #played = new Map<number, { readonly batchId: string; readonly included: readonly PortableCampaign[] }>();
   readonly #gate: Pick<PlaytestGate, "verdict">;
   readonly #start: StartBatchProcess;
   readonly #notify: (windowId: number, event: BatchEvent) => void;
@@ -62,6 +64,7 @@ export class Batches {
         }
       }
 
+      this.#played.set(windowId, { batchId: request.batchId, included });
       this.#play(windowId, running, { ...request, candidate, included });
       return { ok: true, value: undefined };
     } catch (error) {
@@ -135,6 +138,13 @@ export class Batches {
     spawn();
   }
 
+  /** The window's last batch as its report needs it: refused while it runs, or when it is another batch. */
+  reportable(windowId: number, batchId: string): Result<readonly PortableCampaign[], StudioError> {
+    if (this.#running.get(windowId)?.batchId === batchId) return refused({ kind: "busy" });
+    const played = this.#played.get(windowId);
+    return played?.batchId === batchId ? { ok: true, value: played.included } : refused({ kind: "bad-setup", field: "batchId" });
+  }
+
   /** Ends the window's batch if it is this one, and says so. */
   cancel(windowId: number, batchId: string): void {
     if (this.#running.get(windowId)?.batchId !== batchId) return;
@@ -151,7 +161,7 @@ export class Batches {
   }
 }
 
-function refused(error: BalanceError): Result<void, StudioError> {
+function refused(error: BalanceError): Result<never, StudioError> {
   return { ok: false, error: { kind: "balance", error } };
 }
 
