@@ -4,6 +4,16 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-14 — A batch's start event carries the engine version and base digest
+
+Context: found while planning. `BalanceReport` holds `engineVersion` and `baseDigest`, `ui` builds the report, and `ui` has no engine package to compute a digest with.
+
+Chosen: `experiment` sends both on the `started` event of `BatchEvent`.
+
+Rejected: `shell` filling them in at export, because the report `ui` passes across the bridge would not be a `BalanceReport`. `ui` computing the digest, because it would take the engine package as a dependency.
+
+---
+
 ### 2026-12-14 — Balancing is a bounded experiment runner, and results are kept only by export
 
 Context: the brief names balancing tools second and gives them no criteria. Engine 0.19.0 plays one session at a time through `createPlaytest`; nothing chooses moves automatically. The design is in `10-design.md`, the signatures in `20-contract.md`.

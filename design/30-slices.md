@@ -362,3 +362,141 @@ Acceptance:
   - S16.4 In the window, choosing a chain shows it on the canvas, and a node opens its event's row form. Changing a
     step's `chainStep` and undoing it restores the graph.
 Out of scope: editing a chain by drawing on the canvas; balancing.
+
+## Balancing tools
+
+The second of the brief's tools, from S17. The order proves first that the engine's public session
+and player view are enough to play and measure each kind, in the agreed order of simulation,
+world-graph and story-graph. Where they are not, the slice stops and the gap is decided
+(design, *Open questions*); Studio does not read internal state to close it. The first balancing
+release needs S17 to S24.
+
+## S17 — Run a batch of a simulation
+Status: todo
+Delivers: An author of a simulation has Studio play it many times on its own and sees what happened in every run.
+Touches: `experiment` (the batch process, seeded random policy, the simulation adapter), `shell` (starting it),
+         `bridge` (`startBatch`, `onBatchEvent`), `ui` (the balancing view), the packaged smoke test
+Depends on: none
+Acceptance:
+  - S17.1 On the simulation fixture, seeds `1` to `20` and step limit 200 give 20 `run` events in seed order and
+    then `finished`. Every record is `completed` or `cut-off`.
+  - S17.2 The same request run twice gives deep-equal records (invariant 25).
+  - S17.3 Each record's `steps`, replayed through a new engine session with the same seed, gives the same ending
+    and metrics.
+  - S17.4 Records carry weeks elapsed, cash, goals met and steps taken as the player's view shows them. A value
+    the view does not show is absent from `metrics`.
+  - S17.5 An action whose parameters the view cannot fill is never submitted, and its id is in `notExercised`.
+  - S17.6 A campaign with an error finding gives `not-valid`; zero, 1001 or duplicate seeds, or a step limit of 0
+    or 10001, give `bad-setup` naming the field. No process starts.
+  - S17.7 The view opens with 20 seeds and step limit 500 and lists each run's seed, status, reason, ending and
+    metrics. The campaign, its revision, dirty state, undo history and file are unchanged after the batch.
+  - S17.8 While a batch runs, a check and an interactive playtest both answer. A second start in the same window
+    gives `busy`.
+  - S17.9 The packaged smoke test runs a one-seed batch and receives `finished`, on all three platforms.
+Out of scope: the other kinds (S18, S19), cancel and recovery (S20), targets and summaries (S21), candidates
+(S22), scripts (S23), export (S24), parallel runs.
+
+## S18 — Run a batch of a world
+Status: todo
+Delivers: An author of a world campaign gets the same batch for it.
+Touches: `experiment` (the world-graph adapter)
+Depends on: S17
+Acceptance:
+  - S18.1 On the world fixture, seeds `1` to `20` and step limit 100 give 20 records, none `stuck` or `failed`.
+  - S18.2 Records carry ticks, cash, total revenue, total expenses and steps taken as the player's view shows
+    them.
+  - S18.3 S17.2, S17.3 and S17.5 hold on the world fixture.
+Out of scope: changing the map from a batch, story-graph (S19).
+
+## S19 — Run a batch of a story
+Status: todo
+Delivers: An author of a story gets a batch for it, including a story that waits on the host game for results.
+Touches: `experiment` (the story-graph adapter, host results), `ui` (host result values in the setup)
+Depends on: S17
+Acceptance:
+  - S19.1 On Hollow Moon with no host results, a run that reaches a wait is `blocked` and its reason names the
+    `resultId`.
+  - S19.2 With values in the setup for a `resultId`, `reportResult` is called with exactly those values and the
+    run goes on. No other values are ever reported (invariant 28).
+  - S19.3 With values for every wait, seeds `1` to `20` give 20 records, none `blocked` or `failed`, and each
+    completed record names its ending.
+  - S19.4 Records carry steps taken and the numeric variables the player can see.
+  - S19.5 S17.2 and S17.3 hold on Hollow Moon.
+Out of scope: coverage maps of the story graph, inventing or randomising host results.
+
+## S20 — Stop a batch and survive a bad run
+Status: todo
+Delivers: An author can stop a long batch, and a run that hangs or crashes does not cost the runs already done.
+Touches: `shell` (the time budget, killing and restarting the process), `experiment` (`skip`), `ui`
+Depends on: S17
+Acceptance:
+  - S20.1 Cancel ends the process, emits `cancelled` once, and keeps the records received, marked incomplete.
+  - S20.2 A run that throws is `failed` with the message, and the batch goes on.
+  - S20.3 A run that sends nothing for 30 seconds is `failed` with reason `timeout`; a new process runs only the
+    remaining runs, and no seed has two records in one arm.
+  - S20.4 A process that exits otherwise gives `failed` with `process-lost`, keeps the records, and is not
+    restarted.
+  - S20.5 Opening another campaign or closing the window ends the batch's process. An event with an old `batchId`
+    changes nothing on screen.
+Out of scope: pausing and resuming a batch.
+
+## S21 — Judge a batch against targets
+Status: todo
+Delivers: An author says what a good result looks like and sees how many runs meet it, with the spread of each
+          number.
+Touches: `ui` (targets in the setup, summaries)
+Depends on: S17
+Acceptance:
+  - S21.1 Each numeric metric shows count, minimum, median and maximum over the runs that have it. Values 1, 2, 3
+    and 10 show 4, 1, 2.5 and 10.
+  - S21.2 A target with `min`, `max` or both, bounds included, and an ending target each show met, missed and no
+    value. The three add up to the number of seeds in a finished batch (invariant 26).
+  - S21.3 Changing a target updates the counts without running again.
+  - S21.4 A target never creates a finding and never stops a save or a playtest.
+Out of scope: charts, suggested targets, any verdict that the game is balanced.
+
+## S22 — Try a change and accept it
+Status: todo
+Delivers: An author changes one number, sees the same runs before and after side by side, and keeps the change or
+          throws it away.
+Touches: `ui` (proposing, comparing, accepting), `document` (`applyEdit` on a copy), `shell` (checking the
+         candidate), `experiment` (the candidate arm)
+Depends on: S21
+Acceptance:
+  - S22.1 A candidate that is not one `replace` of a number by a number gives `bad-setup`; a candidate with an
+    error finding gives `not-valid` and shows the findings. Neither starts a batch.
+  - S22.2 Records arrive seed by seed, base then candidate, with the same seeds, policy, step limit and host
+    results in both arms.
+  - S22.3 The view shows both arms' summaries and target counts, and each numeric metric's per-seed difference.
+  - S22.4 Accept applies the edit as one undo step; undo restores the old value. Discard changes nothing.
+  - S22.5 After any edit to the campaign the batch shows as stale and Accept is unavailable (invariant 22).
+Out of scope: several numbers at once, sweeps over a range, suggesting a value.
+
+## S23 — Replay a route the author played
+Status: todo
+Delivers: An author plays a route once and has Studio repeat it over many seeds, to see whether a change breaks it
+          or shifts its result.
+Touches: `engine-host` (`playtestScript`), `bridge`, `experiment` (the script policy), `ui`
+Depends on: S22
+Acceptance:
+  - S23.1 `playtestScript` returns the accepted moves and reported results of the current playtest, in order.
+  - S23.2 A script run with the playtest's seed gives the playtest's ending and metrics.
+  - S23.3 A refused script move ends the run as `diverged`, naming the step and the engine's code; nothing after
+    it is submitted.
+  - S23.4 A script that runs out before the game ends gives `cut-off`.
+  - S23.5 A script runs as both arms of a candidate comparison.
+Out of scope: editing a script step by step, keeping scripts after Studio closes.
+
+## S24 — Export a report
+Status: todo
+Delivers: An author saves a batch's inputs and results to a file, to keep or to show someone.
+Touches: `files` (`writeReport`), `bridge` (`exportReport`), `shell` (the save dialog), `ui`
+Depends on: S22
+Acceptance:
+  - S24.1 The exported file matches `BalanceReport`, and running its `request` again gives its records.
+  - S24.2 `baseDigest` and `engineVersion` are the ones the batch's `started` event gave, after later edits too.
+  - S24.3 A cancelled or failed batch exports the records it has, with that `outcome`. A running batch cannot be
+    exported.
+  - S24.4 A failed write leaves no temporary file, shows the OS error and keeps the batch.
+  - S24.5 Exporting leaves the campaign file untouched; a cancelled dialog writes nothing.
+Out of scope: reading a report back, history of batches, other formats.
