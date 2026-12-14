@@ -41,6 +41,19 @@ export class PlaytestGate {
     return (await this.#check(windowId, revision, document, path)).result;
   }
 
+  /**
+   * The document's findings and the included campaigns that passed with them, reusing the window's
+   * last check when it saw this document. A playtest and a batch are both held to it (invariant 12).
+   */
+  async verdict(windowId: number, revision: Revision, document: unknown): Promise<{ readonly findings: CheckResult["findings"]; readonly included: readonly PortableCampaign[] }> {
+    const text = JSON.stringify(document);
+    const known = this.#checked.get(windowId);
+    // An include finding is about files beside the campaign, which change without a new revision.
+    const reusable = known !== undefined && known.revision === revision && known.text === text && !known.result.findings.some((finding) => finding.stage === "include");
+    const checked = reusable ? known : await this.#check(windowId, revision, document, this.#pathOf(windowId));
+    return { findings: checked.result.findings, included: checked.included };
+  }
+
   async #check(windowId: number, revision: Revision, document: unknown, path: string | null): Promise<Checked> {
     const resolutions = await findIncluded(path, document);
     const result = await this.#host.check(windowId, revision, document, resolutions);
@@ -53,15 +66,11 @@ export class PlaytestGate {
 
   start(windowId: number, document: PortableCampaign, revision: Revision, seed?: string): Promise<Result<PlaytestView, StudioError>> {
     return this.#inOrder(windowId, async () => {
-      const text = JSON.stringify(document);
-      const known = this.#checked.get(windowId);
-      // An include finding is about files beside the campaign, which change without a new revision.
-      const reusable = known !== undefined && known.revision === revision && known.text === text && !known.result.findings.some((finding) => finding.stage === "include");
-      const checked = reusable ? known : await this.#check(windowId, revision, document, this.#pathOf(windowId));
-      if (checked.result.findings.some((finding) => finding.severity === "error")) {
+      const checked = await this.verdict(windowId, revision, document);
+      if (checked.findings.some((finding) => finding.severity === "error")) {
         // The window ends its playtest on a refusal, so the host's ends too.
         await this.#host.stopPlaytest(windowId);
-        return { ok: false, error: { kind: "playtest", error: { kind: "not-valid", findings: checked.result.findings } } };
+        return { ok: false, error: { kind: "playtest", error: { kind: "not-valid", findings: checked.findings } } };
       }
       return asStudioResult(await this.#host.startPlaytest(windowId, revision, document, checked.included, seed));
     });

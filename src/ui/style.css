@@ -34,6 +34,21 @@ main {
   display: none;
 }
 
+#balance[hidden] {
+  display: none;
+}
+
+#balance-runs {
+  border-collapse: collapse;
+}
+
+#balance-runs th,
+#balance-runs td {
+  padding: 2px 8px;
+  text-align: left;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
 #status[data-state="rejected"] {
   font-weight: 600;
 }

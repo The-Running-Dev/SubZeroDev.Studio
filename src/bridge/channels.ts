@@ -17,6 +17,7 @@ export const CHANNELS = {
   nextRecovery: "studio:next-recovery",
   reloadFromDisk: "studio:reload-from-disk",
   restartChecks: "studio:restart-checks",
+  startBatch: "studio:start-batch",
 } as const;
 
 /** Messages the main process sends a window (`webContents.send`). */
@@ -24,4 +25,5 @@ export const EVENTS = {
   menuCommand: "studio:menu-command",
   externalChange: "studio:external-change",
   openPath: "studio:open-path-event",
+  batch: "studio:batch-event",
 } as const;
