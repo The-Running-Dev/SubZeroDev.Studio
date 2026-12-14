@@ -1,6 +1,7 @@
 // The balancing view: the author sets how many seeds and how long a run may be, starts a batch and
 // sees every run as it arrives. It only reads the campaign: a batch changes nothing in it.
-import type { ActionParams, BatchEvent, MetricInfo, OpenCampaign, PortableCampaign, RunRecord, StudioApi, Target } from "../shared/contract.js";
+import type { ActionParams, Arm, BatchEvent, BatchRequest, Edit, Finding, MetricInfo, OpenCampaign, PortableCampaign, Revision, RunRecord, StudioApi, Target } from "../shared/contract.js";
+import { candidateOf, contentNumbers, differences, holderOf } from "./candidate.js";
 import { judge, summarize, toTarget } from "./summaries.js";
 
 /** Kinds with a kind adapter; each balancing slice adds its own. */
@@ -46,7 +47,12 @@ export interface BalanceView {
   reset(): void;
 }
 
-export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancelBatch" | "onBatchEvent">, describeError: (error: Extract<Awaited<ReturnType<StudioApi["startBatch"]>>, { ok: false }>["error"]) => string): BalanceView {
+export function createBalanceView(
+  studio: Pick<StudioApi, "startBatch" | "cancelBatch" | "onBatchEvent">,
+  describeError: (error: Extract<Awaited<ReturnType<StudioApi["startBatch"]>>, { ok: false }>["error"]) => string,
+  /** Makes the edit as one undo step, if the campaign is still at `revision`. */
+  accept: (edit: Edit, revision: Revision) => void,
+): BalanceView {
   const element = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
   const section = element<HTMLElement>("balance");
   const form = element<HTMLFormElement>("balance-setup");
@@ -61,6 +67,13 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
   const summaries = element<HTMLTableElement>("balance-summaries");
   const targets = element<HTMLDivElement>("balance-targets");
   const addTarget = element<HTMLButtonElement>("balance-target-add");
+  const changeAt = element<HTMLSelectElement>("balance-change-at");
+  const changeValue = element<HTMLInputElement>("balance-change-value");
+  const acceptButton = element<HTMLButtonElement>("balance-accept");
+  const discard = element<HTMLButtonElement>("balance-discard");
+  const stale = element<HTMLParagraphElement>("balance-stale");
+  const problems = element<HTMLUListElement>("balance-candidate-findings");
+  const differs = element<HTMLTableElement>("balance-differences");
   const host = element<HTMLLabelElement>("balance-host");
   const hostText = element<HTMLTextAreaElement>("balance-host-results");
   const hostHint = element<HTMLSpanElement>("balance-host-waits");
@@ -73,6 +86,14 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
   let runs = 0;
   let total = 0;
   let records: RunRecord[] = [];
+  /** What the batch on screen started from and tried. */
+  let batch: { readonly revision: Revision; readonly candidate: BatchRequest["candidate"] } | null = null;
+  /** Whether the batch on screen ran to its end. */
+  let finished = false;
+  /** The revision the candidate findings on screen are of. */
+  let found: Revision | null = null;
+  /** The document whose numbers the change list offers. */
+  let listed: PortableCampaign | null = null;
   /** Each target row, with what it says now. */
   const rows: { line: HTMLDivElement; metric: HTMLSelectElement; read: () => Target | null; counts: HTMLSpanElement }[] = [];
 
@@ -82,6 +103,16 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
     running = state === "running";
     start.disabled = running || !runnable;
     cancel.disabled = !running;
+    offered();
+  };
+  /** Accept and Discard follow the batch: only a finished change to the current revision is kept. */
+  const offered = (): void => {
+    const tried = batch !== null && batch.candidate !== null;
+    const isStale = batch !== null && campaign !== null && campaign.revision !== batch.revision;
+    stale.textContent = isStale ? "Stale: the campaign changed since this batch." : "";
+    acceptButton.disabled = !tried || isStale || !finished;
+    discard.disabled = !tried;
+    if (found !== null && campaign !== null && campaign.revision !== found) problems.replaceChildren();
   };
   const row = (cells: readonly string[], cell: "td" | "th" = "td"): HTMLTableRowElement => {
     const line = document.createElement("tr");
@@ -89,25 +120,41 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
     return line;
   };
   const shown = (): Target[] => rows.flatMap(({ read }) => read() ?? []);
+  const arms = (): readonly Arm[] => (batch?.candidate ? ["base", "candidate"] : ["base"]);
+  const of = (arm: Arm): RunRecord[] => records.filter((record) => record.arm === arm);
   const judged = (): void => {
     for (const { read, counts } of rows) {
       const target = read();
       if (target === null) counts.textContent = "";
       else {
-        const { met, missed, noValue } = judge(records, target);
-        counts.textContent = `${met} met, ${missed} missed, ${noValue} no value`;
+        counts.textContent = arms()
+          .map((arm) => {
+            const { met, missed, noValue } = judge(of(arm), target);
+            return `${arms().length > 1 ? `${arm}: ` : ""}${met} met, ${missed} missed, ${noValue} no value`;
+          })
+          .join("; ");
       }
     }
   };
   const summed = (): void => {
+    const compared = arms().length > 1;
     summaries.replaceChildren(
-      row(["Metric", "Runs", "Minimum", "Median", "Maximum"], "th"),
-      ...metrics.map((metric) => {
-        const spread = summarize(records, metric.id);
-        const values = spread === null ? ["0", "—", "—", "—"] : [spread.count, spread.min, spread.median, spread.max].map(String);
-        return row([heading(metric), ...values]);
-      }),
+      row(["Metric", ...(compared ? ["Arm"] : []), "Runs", "Minimum", "Median", "Maximum"], "th"),
+      ...metrics.flatMap((metric) =>
+        arms().map((arm) => {
+          const spread = summarize(of(arm), metric.id);
+          const values = spread === null ? ["0", "—", "—", "—"] : [spread.count, spread.min, spread.median, spread.max].map(String);
+          return row([heading(metric), ...(compared ? [arm] : []), ...values]);
+        }),
+      ),
     );
+    if (compared) {
+      const columns = metrics.map((metric) => differences(records, metric.id));
+      differs.replaceChildren(
+        row(["Seed", ...metrics.map((metric) => `${heading(metric)}: change`)], "th"),
+        ...of("candidate").map(({ seed }) => row([seed, ...columns.map((column) => String(column.get(seed) ?? "—"))])),
+      );
+    }
     judged();
   };
   /** Offers the batch's metrics, keeping each row's choice where the batch still has it. */
@@ -156,6 +203,11 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
   addTarget.addEventListener("click", addRow);
   const clear = (): void => {
     records = [];
+    batch = null;
+    finished = false;
+    found = null;
+    differs.replaceChildren();
+    problems.replaceChildren();
     summaries.replaceChildren();
     for (const { counts } of rows) counts.textContent = "";
     table.replaceChildren();
@@ -163,14 +215,14 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
   };
 
   const runRow = (record: RunRecord): HTMLTableRowElement =>
-    row([record.seed, record.status, record.reason ?? "", record.ending ?? "", ...metrics.map((metric) => String(record.metrics[metric.id] ?? "—"))]);
+    row([record.seed, ...(arms().length > 1 ? [record.arm] : []), record.status, record.reason ?? "", record.ending ?? "", ...metrics.map((metric) => String(record.metrics[metric.id] ?? "—"))]);
 
   const received = (event: BatchEvent): void => {
     if (event.batchId !== batchId) return;
     switch (event.kind) {
       case "started":
         metrics = event.metrics;
-        table.appendChild(row(["Seed", "Status", "Reason", "Ending", ...metrics.map(heading)], "th"));
+        table.appendChild(row(["Seed", ...(arms().length > 1 ? ["Arm"] : []), "Status", "Reason", "Ending", ...metrics.map(heading)], "th"));
         for (const { metric } of rows) offer(metric);
         addTarget.disabled = false;
         skipped.textContent = event.notExercised.length > 0 ? `Not exercised: ${event.notExercised.join(", ")}` : "";
@@ -182,6 +234,7 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
         show("running", `${++runs} of ${total} runs…`);
         return;
       case "finished":
+        finished = true;
         show("finished", `Finished: ${runs} of ${total} runs.`);
         summed();
         return;
@@ -208,25 +261,35 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
       show("failed", "Host results must be a JSON object holding an object of values for each result id.");
       return;
     }
+    let candidate: BatchRequest["candidate"] = null;
+    if (changeAt.value !== "") {
+      candidate = candidateOf(campaign.document, changeAt.value, changeValue.value);
+      if (candidate === null) {
+        show("failed", "Give the number to try in place of the one chosen.");
+        return;
+      }
+    }
     const id = crypto.randomUUID();
     batchId = id;
     runs = 0;
     // A count that is not a whole number sends no seeds, so the shell refuses it by name. One more
     // than the shell allows is enough for it to refuse a count that is too large.
     const count = Number(seeds.value);
-    total = Number.isInteger(count) ? Math.min(Math.max(0, count), 1001) : 0;
+    const seedCount = Number.isInteger(count) ? Math.min(Math.max(0, count), 1001) : 0;
+    total = seedCount * (candidate ? 2 : 1);
     clear();
+    batch = { revision: campaign.revision, candidate };
     show("running", "Starting…");
     void studio
       .startBatch({
         batchId: id,
         baseRevision: campaign.revision,
         base: campaign.document,
-        candidate: null,
+        candidate,
         included: [],
         setup: {
           policy: { kind: "seeded-random" },
-          seeds: Array.from({ length: total }, (_, index) => String(index + 1)),
+          seeds: Array.from({ length: seedCount }, (_, index) => String(index + 1)),
           stepLimit: Number(limit.value),
           targets: shown(),
           hostResults,
@@ -234,7 +297,14 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
       })
       .then(
         (started) => {
-          if (batchId === id && !started.ok) show("failed", describeError(started.error));
+          if (batchId !== id || started.ok) return;
+          const { error } = started;
+          const findings: readonly Finding[] = error.kind === "balance" && error.error.kind === "not-valid" ? error.error.findings : [];
+          // Nothing started, so there is nothing to accept.
+          batch = null;
+          found = campaign?.revision ?? null;
+          for (const finding of findings) problems.appendChild(document.createElement("li")).textContent = `${finding.severity}: ${finding.message}`;
+          show("failed", describeError(error));
         },
         (error: unknown) => {
           if (batchId === id) show("failed", `Studio could not start the batch: ${error instanceof Error ? error.message : String(error)}`);
@@ -242,12 +312,36 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
       );
   });
 
+  acceptButton.addEventListener("click", () => {
+    if (batch?.candidate) accept(batch.candidate.change.edit, batch.revision);
+  });
+  discard.addEventListener("click", () => {
+    if (running && batchId !== null) void studio.cancelBatch(batchId);
+    batchId = null;
+    clear();
+    changeAt.value = changeValue.value = "";
+    show("idle", "");
+  });
+  /** The change list, keeping the choice only while what holds the chosen number is unchanged. */
+  const list = (document_: PortableCampaign): void => {
+    if (document_ === listed) return;
+    const chosen = changeAt.value;
+    // A pointer holds array positions, so after a deletion it can name another row's number.
+    const keep = chosen !== "" && listed !== null && holderOf(listed, chosen) === holderOf(document_, chosen);
+    listed = document_;
+    changeAt.replaceChildren(new Option("Nothing", ""), ...contentNumbers(document_).map(({ at, value }) => new Option(`${at.replace("/campaign/content/", "")} (${value})`, at)));
+    changeAt.value = keep ? chosen : "";
+    if (chosen !== "" && !keep) changeValue.value = "";
+  };
+
   return {
     update(next, mayRun) {
       campaign = next;
       runnable = mayRun;
       section.hidden = next === null || !BALANCED_KINDS.has(next.document.campaign.kindId);
       start.disabled = running || !runnable;
+      if (next !== null && !section.hidden) list(next.document);
+      offered();
       host.hidden = next?.document.campaign.kindId !== "story-graph";
       if (next !== null && !host.hidden) {
         const waits = hostWaits(next.document);
@@ -259,7 +353,9 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
       if (running && batchId !== null) void studio.cancelBatch(batchId);
       batchId = null;
       clear();
-      hostText.value = "";
+      hostText.value = changeValue.value = "";
+      listed = null;
+      changeAt.replaceChildren();
       for (const { line } of rows.splice(0)) line.remove();
       metrics = [];
       addTarget.disabled = true;

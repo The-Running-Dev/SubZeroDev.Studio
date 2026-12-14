@@ -1,7 +1,7 @@
 // A window's batch of runs: the setup is checked, then the campaign (invariant 12), then a process of
 // its own plays it. One per window.
 import type { BatchProcess, StartBatchProcess } from "../experiment/client.js";
-import type { BalanceError, BatchEvent, BatchRequest, Result, StudioError } from "../shared/contract.js";
+import type { BalanceError, BatchEvent, BatchRequest, PortableCampaign, Result, StudioError } from "../shared/contract.js";
 import type { PlaytestGate } from "./playtests.js";
 
 const MAX_SEEDS = 1000;
@@ -32,6 +32,14 @@ export class Batches {
   async start(windowId: number, request: BatchRequest): Promise<Result<void, StudioError>> {
     const field = badField(request);
     if (field !== null) return refused({ kind: "bad-setup", field });
+    // Only the base and the one number are trusted: the candidate arm is made from them here, so the
+    // arms differ by nothing else (invariant 27).
+    let candidate: BatchRequest["candidate"] = null;
+    if (request.candidate !== null) {
+      const document = changed(request.base, request.candidate?.change);
+      if (document === null) return refused({ kind: "bad-setup", field: "candidate" });
+      candidate = { change: request.candidate.change, document };
+    }
     if (this.#running.has(windowId)) return refused({ kind: "busy" });
     const running: Running = { batchId: request.batchId, process: null };
     this.#running.set(windowId, running);
@@ -45,7 +53,16 @@ export class Batches {
         return refused({ kind: "not-valid", findings });
       }
 
-      this.#play(windowId, running, { ...request, included });
+      if (candidate !== null) {
+        const verdict = await this.#gate.verdict(windowId, request.baseRevision, candidate.document);
+        if (!current()) return { ok: true, value: undefined };
+        if (verdict.findings.some((finding) => finding.severity === "error")) {
+          this.#running.delete(windowId);
+          return refused({ kind: "not-valid", findings: verdict.findings });
+        }
+      }
+
+      this.#play(windowId, running, { ...request, candidate, included });
       return { ok: true, value: undefined };
     } catch (error) {
       // A batch cancelled while it was checked has already said so.
@@ -61,7 +78,8 @@ export class Batches {
    */
   #play(windowId: number, running: Running, request: BatchRequest): void {
     const { batchId } = request;
-    const seeds = request.setup.seeds;
+    const arms = request.candidate === null ? (["base"] as const) : (["base", "candidate"] as const);
+    const runs = request.setup.seeds.flatMap((seed) => arms.map((arm) => ({ seed, arm })));
     let recorded = 0;
     let started = false;
     /** Which process speaks: one that was killed is no longer heard. */
@@ -101,17 +119,17 @@ export class Batches {
       // Before the batch starts there is no run to give up.
       if (!started) return end({ kind: "failed", batchId, error: { kind: "engine-failed", message: "The campaign did not start within 30 seconds." } });
       // Every run is recorded; only the process's last word is missing.
-      if (recorded >= seeds.length) return end({ kind: "finished", batchId });
+      if (recorded >= runs.length) return end({ kind: "finished", batchId });
       generation += 1;
       running.process?.kill();
-      const seed = seeds[recorded] as string;
+      const { seed, arm } = runs[recorded] as (typeof runs)[number];
       recorded += 1;
       this.#notify(windowId, {
         kind: "run",
         batchId,
-        record: { arm: "base", seed, status: "failed", reason: "timeout", steps: [], refusals: [], ending: null, metrics: {} },
+        record: { arm, seed, status: "failed", reason: "timeout", steps: [], refusals: [], ending: null, metrics: {} },
       });
-      if (recorded >= seeds.length) end({ kind: "finished", batchId });
+      if (recorded >= runs.length) end({ kind: "finished", batchId });
       else spawn();
     };
     spawn();
@@ -144,8 +162,24 @@ function badField(request: BatchRequest): string | null {
   if (!Array.isArray(seeds) || seeds.length < 1 || seeds.length > MAX_SEEDS) return "seeds";
   if (seeds.some((seed) => typeof seed !== "string") || new Set(seeds).size !== seeds.length) return "seeds";
   if (!Number.isInteger(setup.stepLimit) || setup.stepLimit < 1 || setup.stepLimit > MAX_STEPS) return "stepLimit";
-  // Scripts and candidates arrive with their slices; until then neither is run as something else.
+  // Scripts arrive with their slice; until then one is not run as something else.
   if (setup.policy?.kind !== "seeded-random") return "policy";
-  if (request.candidate !== null) return "candidate";
   return null;
+}
+
+/** The base with the candidate's one number replaced, or null when the change is not that. */
+function changed(base: PortableCampaign, change: NonNullable<BatchRequest["candidate"]>["change"] | undefined): PortableCampaign | null {
+  const operations: unknown = change?.edit?.operations;
+  if (!Array.isArray(operations) || operations.length !== 1) return null;
+  const { op, path, value } = (operations[0] ?? {}) as { op?: unknown; path?: unknown; value?: unknown };
+  if (op !== "replace" || typeof path !== "string" || !path.startsWith("/") || !Number.isFinite(value)) return null;
+  const copy = structuredClone(base) as unknown;
+  const keys = path.slice(1).split("/").map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~"));
+  const last = keys.pop() as string;
+  let at = copy;
+  for (const key of keys) at = typeof at === "object" && at !== null && Object.hasOwn(at, key) ? (at as Record<string, unknown>)[key] : null;
+  // An array's `length` is a number too, and writing it would drop rows.
+  if (typeof at !== "object" || at === null || (Array.isArray(at) && last === "length") || !Object.hasOwn(at, last) || typeof (at as Record<string, unknown>)[last] !== "number") return null;
+  (at as Record<string, unknown>)[last] = value;
+  return copy as PortableCampaign;
 }

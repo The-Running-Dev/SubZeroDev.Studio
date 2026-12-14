@@ -59,11 +59,20 @@
               <span id="balance-host-waits"></span>
             </label>
           </form>
+          <div class="controls">
+            <label>Try a change to <select id="balance-change-at"></select></label>
+            <label>New value <input id="balance-change-value" type="number" step="any" /></label>
+            <button id="balance-accept" type="button" disabled>Accept</button>
+            <button id="balance-discard" type="button" disabled>Discard</button>
+          </div>
+          <p id="balance-stale"></p>
+          <ul id="balance-candidate-findings"></ul>
           <p id="balance-status" data-state="idle" role="status"></p>
           <p id="balance-not-exercised"></p>
           <table id="balance-summaries"></table>
           <div id="balance-targets" aria-label="Targets"></div>
           <div class="controls"><button id="balance-target-add" type="button" disabled>Add target</button></div>
+          <table id="balance-differences"></table>
           <table id="balance-runs"></table>
         </details>
       </section>
