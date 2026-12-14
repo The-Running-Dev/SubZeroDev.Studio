@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StartBatchProcess } from "../src/experiment/client.ts";
 import type { BatchEvent, BatchRequest, Finding } from "../src/shared/contract.ts";
 import { Batches } from "../src/shell/batches.ts";
+import { contentNumbers } from "../src/ui/candidate.ts";
 import { simulationFixture } from "./fixtures.ts";
 
 const error = { severity: "error", stage: "schema", code: null, message: "broken", location: null } as unknown as Finding;
@@ -55,6 +56,46 @@ describe("starting a batch", () => {
     const { batches, processes } = harness();
     expect(balance(await batches.start(1, request(setup)))).toEqual({ kind: "bad-setup", field });
     expect(processes).toEqual([]);
+  });
+
+  const tried = (operations: unknown): BatchRequest["candidate"] =>
+    ({ change: { edit: { label: "Change", operations }, before: 0, after: 1 }, document: simulationFixture() }) as BatchRequest["candidate"];
+  const number = contentNumbers(simulationFixture())[0]!;
+  const replace = { op: "replace", path: number.at, value: number.value + 1 };
+
+  it.each([
+    ["two operations", [replace, replace]],
+    ["an add", [{ ...replace, op: "add" }]],
+    ["a text in place of a number", [{ ...replace, value: "1" }]],
+    ["a number in place of no number", [{ op: "replace", path: "/campaign/id", value: 1 }]],
+    ["a path that names nothing", [{ op: "replace", path: "/campaign/content/__proto__/x", value: 1 }]],
+  ])("refuses a candidate of %s (S22.1)", async (_name, operations) => {
+    const { batches, processes } = harness();
+    expect(balance(await batches.start(1, { ...request(), candidate: tried(operations) }))).toEqual({ kind: "bad-setup", field: "candidate" });
+    expect(processes).toEqual([]);
+  });
+
+  it("refuses a candidate with an error finding and shows its findings (S22.1)", async () => {
+    let checks = 0;
+    const processes: unknown[] = [];
+    const batches = new Batches(
+      { verdict: async () => ({ findings: checks++ === 0 ? [] : [error], included: [] }) },
+      (...args) => (processes.push(args), { kill: () => {} }),
+      () => {},
+    );
+    expect(balance(await batches.start(1, { ...request(), candidate: tried([replace]) }))).toEqual({ kind: "not-valid", findings: [error] });
+    expect(processes).toEqual([]);
+  });
+
+  it("makes the candidate arm from the base and the one number, and times its run out as its own (invariant 27)", async () => {
+    vi.useFakeTimers();
+    const { batches, processes, events } = harness();
+    await batches.start(1, { ...request(), candidate: tried([replace]) });
+    expect(contentNumbers(processes[0]!.request.candidate!.document)[0]!.value).toBe(number.value + 1);
+    processes[0]!.send({ kind: "started", batchId: "batch", engineVersion: "0", baseDigest: "d", metrics: [], notExercised: [] });
+    processes[0]!.send({ kind: "run", batchId: "batch", record: { arm: "base", seed: "1", status: "completed", reason: null, steps: [], refusals: [], ending: null, metrics: {} } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(events.flatMap(([, event]) => (event.kind === "run" ? [`${event.record.arm} ${event.record.reason ?? event.record.status}`] : []))).toEqual(["base completed", "candidate timeout"]);
   });
 
   it("hands the process the included campaigns and forwards its events", async () => {

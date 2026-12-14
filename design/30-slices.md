@@ -456,7 +456,7 @@ Acceptance:
 Out of scope: charts, suggested targets, any verdict that the game is balanced.
 
 ## S22 — Try a change and accept it
-Status: todo
+Status: done
 Delivers: An author changes one number, sees the same runs before and after side by side, and keeps the change or
           throws it away.
 Touches: `ui` (proposing, comparing, accepting), `document` (`applyEdit` on a copy), `shell` (checking the

@@ -34,6 +34,7 @@ import type {
   RecoveryAnswer,
   RecoveryEntry,
   Result,
+  Revision,
   Rotation,
   StudioApi,
   StudioError,
@@ -138,7 +139,7 @@ const canvas = createCanvas(document.getElementById("graph-canvas") as unknown a
   },
 });
 
-const balanceView = createBalanceView(window.studio, describeStudioError);
+const balanceView = createBalanceView(window.studio, describeStudioError, acceptChange);
 
 /** The open campaign. It changes only through `document`'s functions (invariant 3). */
 let campaign: OpenCampaign | null = null;
@@ -471,6 +472,15 @@ function structural(make: (open: OpenCampaign) => { readonly edit: Edit; readonl
   if (unchanged(campaign, applied.value)) return;
   changed(applied.value);
   then?.();
+}
+
+/** A change a batch tried, kept only while the campaign is the one the batch ran (invariant 22). */
+function acceptChange(edit: Edit, revision: Revision): void {
+  if (saving) {
+    afterSave.push(() => acceptChange(edit, revision));
+    return;
+  }
+  if (campaign?.revision === revision) structural(() => ({ edit }));
 }
 
 function unchanged(before: OpenCampaign, after: OpenCampaign): boolean {

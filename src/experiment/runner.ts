@@ -2,7 +2,7 @@
 // and lets the policy play it; the engine accepts or refuses every move (invariants 23, 24).
 import { digestPortableCampaign, ENGINE_VERSION, fromPortable } from "@the-running-dev/game-engine";
 import { createPlaytest } from "@the-running-dev/game-engine/authoring";
-import type { BatchEvent, BatchRequest, ExperimentSetup, PortableCampaign, RunRecord, RunStatus, ScriptStep } from "../shared/contract.js";
+import type { Arm, BatchEvent, BatchRequest, ExperimentSetup, PortableCampaign, RunRecord, RunStatus, ScriptStep } from "../shared/contract.js";
 import type { KindAdapter, Move } from "./adapter.js";
 import { drawer, drawMove } from "./random.js";
 import { simulationAdapter } from "./simulation.js";
@@ -19,9 +19,17 @@ export async function runBatch(request: BatchRequest, emit: (event: BatchEvent) 
     if (!adapter) throw new Error(`Studio cannot balance a ${kind} campaign yet.`);
     // The process that takes over after a timeout goes on where the last one stopped: the batch has
     // already started.
-    if (skip === 0) emit(await started(batchId, adapter, base, included, setup.seeds));
-    for (const seed of setup.seeds.slice(skip)) {
-      emit({ kind: "run", batchId, record: await run(adapter, base, included, seed, setup) });
+    if (skip === 0) {
+      const begun = await started(batchId, adapter, base, included, setup.seeds);
+      // Like the base, a candidate that does not build fails the batch.
+      if (request.candidate) build(request.candidate.document, included);
+      emit(begun);
+    }
+    const arms: readonly (readonly [Arm, PortableCampaign])[] = [["base", base], ...(request.candidate ? [["candidate", request.candidate.document] as const] : [])];
+    // Seed by seed, base then candidate: both arms get the same seeds and setup (invariant 27).
+    const runs = setup.seeds.flatMap((seed) => arms.map(([arm, document]) => ({ seed, arm, document })));
+    for (const { seed, arm, document } of runs.slice(skip)) {
+      emit({ kind: "run", batchId, record: await run(adapter, arm, document, included, seed, setup) });
     }
     emit({ kind: "finished", batchId });
   } catch (error) {
@@ -75,6 +83,7 @@ function build(document: PortableCampaign, included: readonly PortableCampaign[]
 
 async function run(
   adapter: KindAdapter,
+  arm: Arm,
   document: PortableCampaign,
   included: readonly PortableCampaign[],
   seed: string,
@@ -84,7 +93,7 @@ async function run(
   const refusals: { step: number; actionId: string; code: string }[] = [];
   let metrics: () => Record<string, number> = () => ({});
   const record = (status: RunStatus, reason: string | null, ending: string | null = null): RunRecord => ({
-    arm: "base",
+    arm,
     seed,
     status,
     reason,

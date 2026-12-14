@@ -83,6 +83,47 @@ describe("the balancing view", () => {
     });
   });
 
+  it("tries a change seed by seed beside the base, and keeps it as one undo step (S22.2-S22.5)", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window, _path, app) => {
+      await window.fill("#balance-seeds", "3");
+      const chosen = await window.$eval("#balance-change-at option:nth-child(2)", (option) => (option as HTMLOptionElement).value);
+      const label = () => window.$eval(`#balance-change-at option[value="${chosen}"]`, (option) => option.textContent ?? "");
+      const before = await label();
+      const value = Number(/\(([^()]*)\)$/.exec(before)![1]);
+      const run = async () => {
+        await window.selectOption("#balance-change-at", chosen);
+        await window.fill("#balance-change-value", String(value + 1));
+        await window.click("#balance-start");
+        await window.waitForFunction(() => ["finished", "failed"].includes(document.getElementById("balance-status")?.dataset["state"] ?? ""), undefined, { timeout: 60_000 });
+        expect(await window.textContent("#balance-status")).toBe("Finished: 6 of 6 runs.");
+      };
+      await run();
+      expect(await window.$$eval("#balance-runs td:nth-child(-n+2)", (cells) => cells.map((cell) => cell.textContent))).toEqual(
+        ["1", "base", "1", "candidate", "2", "base", "2", "candidate", "3", "base", "3", "candidate"],
+      );
+      expect(await window.$$eval("#balance-summaries tr:nth-child(-n+3) td:nth-child(2)", (cells) => cells.map((cell) => cell.textContent))).toEqual(["base", "candidate"]);
+      expect(await window.$$eval("#balance-differences tr", (lines) => lines.length)).toBe(4);
+      const revision = () => window.evaluate(() => document.body.dataset["revision"]);
+      const start = await revision();
+
+      await window.click("#balance-discard");
+      expect(await revision()).toBe(start);
+      expect(await label()).toBe(before);
+
+      await run();
+      await window.click("#balance-accept");
+      expect(await label()).not.toBe(before);
+      expect(await window.textContent("#balance-stale")).toContain("Stale");
+      expect(await window.isDisabled("#balance-accept")).toBe(true);
+      await app.evaluate(({ BrowserWindow, Menu }) => {
+        const shown = BrowserWindow.getAllWindows()[0]!;
+        Menu.getApplicationMenu()!.getMenuItemById("undo")!.click(undefined, shown, shown.webContents);
+      });
+      await window.waitForFunction((expected) => document.body.dataset["revision"] === expected, start);
+      expect(await label()).toBe(before);
+    });
+  });
+
   it("cancels a batch, keeps its runs and ignores an old batch's events (S20.1, S20.5)", { timeout: 120_000 }, async () => {
     await withSimulation(async (window, _path, app) => {
       await window.fill("#balance-seeds", "1000");
