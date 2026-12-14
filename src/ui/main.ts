@@ -566,6 +566,7 @@ async function restoreOffered(): Promise<void> {
         : { stage: "internal", severity: "warning", code: RECOVERY_WARNING, message: `${entry.campaignPath ?? ""} did not open (${reason}); the unsaved changes are restored as a new campaign.`, location: null };
     placed = new Map();
     selected = null;
+    balanceView.reset();
     endPlaytest("");
     void window.studio.stopPlaytest();
   }

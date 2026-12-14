@@ -83,6 +83,17 @@ describe("starting a batch", () => {
     expect(events).toEqual([[1, { kind: "failed", batchId: "batch", error: { kind: "process-lost" } }]]);
   });
 
+  it("cancels the batch it names, and no other", async () => {
+    const { batches, processes, events } = harness();
+    await batches.start(1, request());
+    batches.cancel(1, "another");
+    expect(processes[0]!.killed).toBe(false);
+    batches.cancel(1, "batch");
+    expect(processes[0]!.killed).toBe(true);
+    expect(events).toEqual([[1, { kind: "cancelled", batchId: "batch" }]]);
+    expect((await batches.start(1, request())).ok).toBe(true);
+  });
+
   it("kills the batch of a window that goes, and says nothing more", async () => {
     const { batches, processes, events } = harness();
     await batches.start(1, request());

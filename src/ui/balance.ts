@@ -12,7 +12,7 @@ export interface BalanceView {
   reset(): void;
 }
 
-export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "onBatchEvent">, describeError: (error: Extract<Awaited<ReturnType<StudioApi["startBatch"]>>, { ok: false }>["error"]) => string): BalanceView {
+export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancelBatch" | "onBatchEvent">, describeError: (error: Extract<Awaited<ReturnType<StudioApi["startBatch"]>>, { ok: false }>["error"]) => string): BalanceView {
   const element = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
   const section = element<HTMLElement>("balance");
   const form = element<HTMLFormElement>("balance-setup");
@@ -81,7 +81,10 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "onBatc
     const id = crypto.randomUUID();
     batchId = id;
     runs = 0;
-    total = Number(seeds.value);
+    // A count that is not a whole number sends no seeds, so the shell refuses it by name. One more
+    // than the shell allows is enough for it to refuse a count that is too large.
+    const count = Number(seeds.value);
+    total = Number.isInteger(count) ? Math.min(Math.max(0, count), 1001) : 0;
     clear();
     show("running", "Starting…");
     void studio
@@ -93,8 +96,7 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "onBatc
         included: [],
         setup: {
           policy: { kind: "seeded-random" },
-          // One more than the shell allows is enough for it to refuse a count that is too large.
-          seeds: Array.from({ length: Math.min(Math.max(0, Math.trunc(total) || 0), 1001) }, (_, index) => String(index + 1)),
+          seeds: Array.from({ length: total }, (_, index) => String(index + 1)),
           stepLimit: Number(limit.value),
           targets: [],
           hostResults: {},
@@ -118,6 +120,8 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "onBatc
       start.disabled = running || !runnable;
     },
     reset() {
+      // The batch is of the campaign that is going.
+      if (running && batchId !== null) void studio.cancelBatch(batchId);
       batchId = null;
       clear();
       show("idle", "");

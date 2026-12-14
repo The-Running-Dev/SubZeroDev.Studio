@@ -56,6 +56,39 @@ describe("the balancing view", () => {
     });
   });
 
+  it("ends the batch of a campaign a new story replaces", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window) => {
+      await window.fill("#balance-seeds", "1000");
+      await window.click("#balance-start");
+      await window.waitForSelector("#balance-runs tr:nth-child(2)", { timeout: 60_000 });
+      await window.click("#new");
+      await window.click("#new-story-create");
+      await window.waitForSelector("#balance", { state: "hidden" });
+
+      const next = await window.evaluate(async (campaign) => {
+        const studio = (globalThis as unknown as { studio: StudioApi }).studio;
+        return studio.startBatch({
+          batchId: "next",
+          baseRevision: 1,
+          base: campaign,
+          candidate: null,
+          included: [],
+          setup: { policy: { kind: "seeded-random" }, seeds: ["1"], stepLimit: 10, targets: [], hostResults: {} },
+        });
+      }, simulationFixture());
+      expect(next).toEqual({ ok: true, value: undefined });
+    });
+  });
+
+  it("refuses a seed count that is not a whole number", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window) => {
+      await window.fill("#balance-seeds", "2.7");
+      await window.click("#balance-start");
+      await window.waitForFunction(() => document.getElementById("balance-status")?.dataset["state"] === "failed", undefined, { timeout: 60_000 });
+      expect(await window.textContent("#balance-status")).toContain('"seeds"');
+    });
+  });
+
   it("leaves checks and playtests answering while a batch runs, and refuses a second (S17.8)", { timeout: 120_000 }, async () => {
     await withSimulation(async (window) => {
       await window.fill("#balance-seeds", "1000");

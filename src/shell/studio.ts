@@ -192,6 +192,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   );
   ipcMain.handle(CHANNELS.stopPlaytest, (event) => gate.stop(event.sender.id));
   ipcMain.handle(CHANNELS.startBatch, (event, request: unknown) => batches.start(event.sender.id, request as BatchRequest));
+  ipcMain.handle(CHANNELS.cancelBatch, (event, batchId: unknown) => batches.cancel(event.sender.id, batchId as string));
   ipcMain.handle(CHANNELS.writeLayout, (event, layout: unknown): Promise<Result<void, StudioError>> => saveLayout(files.pathOf(event.sender.id), layout));
   ipcMain.handle(CHANNELS.writeRecovery, async (event, document: unknown, campaignPath: unknown): Promise<Result<void, StudioError>> => {
     // The recovery files check the document's shape.

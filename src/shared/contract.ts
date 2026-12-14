@@ -348,5 +348,6 @@ export interface StudioApi {
   restartChecks(): Promise<void>;
   /** Starts a batch of runs; its records arrive at `onBatchEvent`. */
   startBatch(request: BatchRequest): Promise<Result<void, StudioError>>;
+  cancelBatch(batchId: string): Promise<void>;
   onBatchEvent(listener: (event: BatchEvent) => void): () => void;
 }

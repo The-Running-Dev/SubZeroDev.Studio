@@ -18,6 +18,7 @@ export const CHANNELS = {
   reloadFromDisk: "studio:reload-from-disk",
   restartChecks: "studio:restart-checks",
   startBatch: "studio:start-batch",
+  cancelBatch: "studio:cancel-batch",
 } as const;
 
 /** Messages the main process sends a window (`webContents.send`). */

@@ -7,9 +7,14 @@ import type { PlaytestGate } from "./playtests.js";
 const MAX_SEEDS = 1000;
 const MAX_STEPS = 10_000;
 
+interface Running {
+  readonly batchId: string;
+  process: BatchProcess | null;
+}
+
 export class Batches {
-  /** Each window's running batch; null while it is being checked, before its process starts. */
-  readonly #running = new Map<number, { process: BatchProcess | null }>();
+  /** Each window's running batch; its process is null while the campaign is being checked. */
+  readonly #running = new Map<number, Running>();
   readonly #gate: Pick<PlaytestGate, "verdict">;
   readonly #start: StartBatchProcess;
   readonly #notify: (windowId: number, event: BatchEvent) => void;
@@ -24,7 +29,7 @@ export class Batches {
     const field = badField(request);
     if (field !== null) return refused({ kind: "bad-setup", field });
     if (this.#running.has(windowId)) return refused({ kind: "busy" });
-    const running: { process: BatchProcess | null } = { process: null };
+    const running: Running = { batchId: request.batchId, process: null };
     this.#running.set(windowId, running);
     const current = (): boolean => this.#running.get(windowId) === running;
     try {
@@ -59,6 +64,13 @@ export class Batches {
       if (current()) this.#running.delete(windowId);
       return refused({ kind: "engine-failed", message: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  /** Ends the window's batch if it is this one, and says so. */
+  cancel(windowId: number, batchId: string): void {
+    if (this.#running.get(windowId)?.batchId !== batchId) return;
+    this.stop(windowId);
+    this.#notify(windowId, { kind: "cancelled", batchId });
   }
 
   /** Ends the window's batch: the window closed, or holds another campaign now. */

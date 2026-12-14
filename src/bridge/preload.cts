@@ -21,6 +21,7 @@ const studio: StudioApi = {
   reloadFromDisk: () => ipcRenderer.invoke("studio:reload-from-disk"),
   restartChecks: () => ipcRenderer.invoke("studio:restart-checks"),
   startBatch: (request) => ipcRenderer.invoke("studio:start-batch", request),
+  cancelBatch: (batchId) => ipcRenderer.invoke("studio:cancel-batch", batchId),
   // Each listener gets the message only, never the IPC event, which would hand the window `sender`.
   onMenuCommand: (listener) => {
     const forward = (_event: unknown, command: MenuCommand) => listener(command);
