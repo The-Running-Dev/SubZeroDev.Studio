@@ -114,7 +114,9 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
   const offer = (select: HTMLSelectElement): void => {
     const chosen = select.value;
     select.replaceChildren(...metrics.map((metric) => new Option(heading(metric), metric.id)), new Option("Ending", "ending"));
-    if (Array.from(select.options).some((option) => option.value === chosen)) select.value = chosen;
+    // A metric this batch no longer has stays chosen, with no value: a target never moves to another.
+    if (chosen !== "" && !Array.from(select.options).some((option) => option.value === chosen)) select.add(new Option(`${chosen} (not in this batch)`, chosen));
+    if (chosen !== "") select.value = chosen;
   };
   const addRow = (): void => {
     const line = document.createElement("div");
@@ -176,6 +178,7 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
       case "run":
         records.push(event.record);
         table.appendChild(runRow(event.record));
+        judged();
         show("running", `${++runs} of ${total} runs…`);
         return;
       case "finished":
