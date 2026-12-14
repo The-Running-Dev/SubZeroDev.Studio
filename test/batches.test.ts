@@ -146,6 +146,32 @@ describe("a batch that hangs or is stopped", () => {
     expect(events.at(-1)![1].kind).toBe("finished");
   });
 
+  it("gives up no run once every run is recorded", async () => {
+    vi.useFakeTimers();
+    const { batches, processes, events } = harness();
+    await batches.start(1, request());
+    processes[0]!.send(started);
+    processes[0]!.send(run("1"));
+    vi.advanceTimersByTime(30_000);
+    expect(seeds(events)).toEqual(["1 completed"]);
+    expect(events.at(-1)![1].kind).toBe("finished");
+  });
+
+  it("stays cancelled when the check it was waiting on then fails", async () => {
+    let fail = (_error: Error): void => {};
+    const events: BatchEvent[] = [];
+    const batches = new Batches(
+      { verdict: () => new Promise<never>((_resolve, reject) => (fail = reject)) },
+      () => ({ kill: () => {} }),
+      (_windowId, event) => events.push(event),
+    );
+    const starting = batches.start(1, request());
+    batches.cancel(1, "batch");
+    fail(new Error("host gone"));
+    expect(await starting).toEqual({ ok: true, value: undefined });
+    expect(events.map((event) => event.kind)).toEqual(["cancelled"]);
+  });
+
   it("fails a batch that never starts", async () => {
     vi.useFakeTimers();
     const { batches, events } = harness();

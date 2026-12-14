@@ -16,7 +16,9 @@ export const startBatchProcess: StartBatchProcess = (request, skip, onEvent, onE
   child.postMessage({ request, skip });
   return {
     kill: () => {
-      child.kill();
+      // Before it spawns, a process has nothing to kill yet and would go on to play the batch.
+      if (child.pid === undefined) child.once("spawn", () => child.kill());
+      else child.kill();
     },
   };
 };

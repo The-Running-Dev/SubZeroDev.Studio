@@ -48,7 +48,9 @@ export class Batches {
       this.#play(windowId, running, { ...request, included });
       return { ok: true, value: undefined };
     } catch (error) {
-      if (current()) this.#running.delete(windowId);
+      // A batch cancelled while it was checked has already said so.
+      if (!current()) return { ok: true, value: undefined };
+      this.#running.delete(windowId);
       return refused({ kind: "engine-failed", message: error instanceof Error ? error.message : String(error) });
     }
   }
@@ -98,6 +100,8 @@ export class Batches {
     const timedOut = (): void => {
       // Before the batch starts there is no run to give up.
       if (!started) return end({ kind: "failed", batchId, error: { kind: "engine-failed", message: "The campaign did not start within 30 seconds." } });
+      // Every run is recorded; only the process's last word is missing.
+      if (recorded >= seeds.length) return end({ kind: "finished", batchId });
       generation += 1;
       running.process?.kill();
       const seed = seeds[recorded] as string;
