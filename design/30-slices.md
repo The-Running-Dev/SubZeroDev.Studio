@@ -425,7 +425,7 @@ Acceptance:
 Out of scope: coverage maps of the story graph, inventing or randomising host results.
 
 ## S20 — Stop a batch and survive a bad run
-Status: todo
+Status: done
 Delivers: An author can stop a long batch, and a run that hangs or crashes does not cost the runs already done.
 Touches: `shell` (the time budget, killing and restarting the process), `experiment` (`skip`), `ui`
 Depends on: S17

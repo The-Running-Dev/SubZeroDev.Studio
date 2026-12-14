@@ -47,6 +47,7 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
   const seeds = element<HTMLInputElement>("balance-seeds");
   const limit = element<HTMLInputElement>("balance-limit");
   const start = element<HTMLButtonElement>("balance-start");
+  const cancel = element<HTMLButtonElement>("balance-cancel");
   const status = element<HTMLParagraphElement>("balance-status");
   const skipped = element<HTMLParagraphElement>("balance-not-exercised");
   const table = element<HTMLTableElement>("balance-runs");
@@ -68,6 +69,7 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
     status.textContent = text;
     running = state === "running";
     start.disabled = running || !runnable;
+    cancel.disabled = !running;
   };
   const row = (cells: readonly string[], cell: "td" | "th" = "td"): HTMLTableRowElement => {
     const line = document.createElement("tr");
@@ -98,14 +100,17 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
         show("finished", `Finished: ${runs} of ${total} runs.`);
         return;
       case "cancelled":
-        show("idle", `Cancelled after ${runs} of ${total} runs.`);
+        show("idle", `Cancelled: incomplete, ${runs} of ${total} runs.`);
         return;
       case "failed":
-        show("failed", describeError({ kind: "balance", error: event.error }));
+        show("failed", `${describeError({ kind: "balance", error: event.error })}${runs > 0 ? ` Incomplete, ${runs} of ${total} runs.` : ""}`);
         return;
     }
   };
   studio.onBatchEvent(received);
+  cancel.addEventListener("click", () => {
+    if (running && batchId !== null) void studio.cancelBatch(batchId);
+  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
