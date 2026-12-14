@@ -162,9 +162,16 @@ function badField(request: BatchRequest): string | null {
   if (!Array.isArray(seeds) || seeds.length < 1 || seeds.length > MAX_SEEDS) return "seeds";
   if (seeds.some((seed) => typeof seed !== "string") || new Set(seeds).size !== seeds.length) return "seeds";
   if (!Number.isInteger(setup.stepLimit) || setup.stepLimit < 1 || setup.stepLimit > MAX_STEPS) return "stepLimit";
-  // Scripts arrive with their slice; until then one is not run as something else.
-  if (setup.policy?.kind !== "seeded-random") return "policy";
+  if (setup.policy?.kind !== "seeded-random" && !(setup.policy?.kind === "script" && isScript(setup.policy.script))) return "policy";
   return null;
+}
+
+/** Whether every entry is a move or a result report. The engine judges what they hold. */
+function isScript(script: { readonly steps?: unknown } | undefined): boolean {
+  if (!Array.isArray(script?.steps)) return false;
+  return script.steps.every((step: { kind?: unknown; actionId?: unknown; report?: { resultId?: unknown } } | null) =>
+    step?.kind === "action" ? typeof step.actionId === "string" : step?.kind === "result" && typeof step.report?.resultId === "string",
+  );
 }
 
 /** The base with the candidate's one number replaced, or null when the change is not that. */

@@ -12,6 +12,7 @@ export const CHANNELS = {
   playtestAct: "studio:playtest-act",
   playtestReport: "studio:playtest-report",
   stopPlaytest: "studio:stop-playtest",
+  playtestScript: "studio:playtest-script",
   writeLayout: "studio:write-layout",
   writeRecovery: "studio:write-recovery",
   nextRecovery: "studio:next-recovery",

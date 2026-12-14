@@ -473,7 +473,7 @@ Acceptance:
 Out of scope: several numbers at once, sweeps over a range, suggesting a value.
 
 ## S23 — Replay a route the author played
-Status: todo
+Status: done
 Delivers: An author plays a route once and has Studio repeat it over many seeds, to see whether a change breaks it
           or shifts its result.
 Touches: `engine-host` (`playtestScript`), `bridge`, `experiment` (the script policy), `ui`

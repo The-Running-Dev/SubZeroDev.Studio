@@ -1,6 +1,6 @@
 // The balancing view: the author sets how many seeds and how long a run may be, starts a batch and
 // sees every run as it arrives. It only reads the campaign: a batch changes nothing in it.
-import type { ActionParams, Arm, BatchEvent, BatchRequest, Edit, Finding, MetricInfo, OpenCampaign, PortableCampaign, Revision, RunRecord, StudioApi, Target } from "../shared/contract.js";
+import type { ActionParams, Arm, BatchEvent, BatchRequest, Edit, Finding, MetricInfo, OpenCampaign, PortableCampaign, Revision, RunRecord, Script, StudioApi, Target } from "../shared/contract.js";
 import { candidateOf, contentNumbers, differences, holderOf } from "./candidate.js";
 import { judge, summarize, toTarget } from "./summaries.js";
 
@@ -48,7 +48,7 @@ export interface BalanceView {
 }
 
 export function createBalanceView(
-  studio: Pick<StudioApi, "startBatch" | "cancelBatch" | "onBatchEvent">,
+  studio: Pick<StudioApi, "startBatch" | "cancelBatch" | "onBatchEvent" | "playtestScript">,
   describeError: (error: Extract<Awaited<ReturnType<StudioApi["startBatch"]>>, { ok: false }>["error"]) => string,
   /** Makes the edit as one undo step, if the campaign is still at `revision`. */
   accept: (edit: Edit, revision: Revision) => void,
@@ -63,6 +63,9 @@ export function createBalanceView(
   const status = element<HTMLParagraphElement>("balance-status");
   const skipped = element<HTMLParagraphElement>("balance-not-exercised");
   const table = element<HTMLTableElement>("balance-runs");
+  const policy = element<HTMLSelectElement>("balance-policy");
+  const record = element<HTMLButtonElement>("balance-record");
+  const routeText = element<HTMLSpanElement>("balance-route");
 
   const summaries = element<HTMLTableElement>("balance-summaries");
   const targets = element<HTMLDivElement>("balance-targets");
@@ -88,6 +91,10 @@ export function createBalanceView(
   let records: RunRecord[] = [];
   /** What the batch on screen started from and tried. */
   let batch: { readonly revision: Revision; readonly candidate: BatchRequest["candidate"] } | null = null;
+  /** The route the author played, kept until another campaign is shown. */
+  let route: Script | null = null;
+  /** Counts resets, so a route asked for before one is dropped. */
+  let resets = 0;
   /** Whether the batch on screen ran to its end. */
   let finished = false;
   /** The revision the candidate findings on screen are of. */
@@ -201,6 +208,21 @@ export function createBalanceView(
     fit();
   };
   addTarget.addEventListener("click", addRow);
+  const routed = (next: Script | null): void => {
+    route = next;
+    policy.options[1]!.disabled = next === null;
+    policy.value = next === null ? "seeded-random" : "script";
+    routeText.textContent = next === null ? "" : `Route: ${next.steps.length} step${next.steps.length === 1 ? "" : "s"}.`;
+  };
+  record.addEventListener("click", () => {
+    const asked = resets;
+    void studio.playtestScript().then((script) => {
+      if (asked !== resets) return;
+      // A refusal keeps the route already recorded.
+      if (script.ok) routed(script.value);
+      else routeText.textContent = describeError(script.error);
+    });
+  });
   const clear = (): void => {
     records = [];
     batch = null;
@@ -288,7 +310,7 @@ export function createBalanceView(
         candidate,
         included: [],
         setup: {
-          policy: { kind: "seeded-random" },
+          policy: policy.value === "script" && route !== null ? { kind: "script", script: route } : { kind: "seeded-random" },
           seeds: Array.from({ length: seedCount }, (_, index) => String(index + 1)),
           stepLimit: Number(limit.value),
           targets: shown(),
@@ -353,6 +375,8 @@ export function createBalanceView(
       if (running && batchId !== null) void studio.cancelBatch(batchId);
       batchId = null;
       clear();
+      resets++;
+      routed(null);
       hostText.value = changeValue.value = "";
       listed = null;
       changeAt.replaceChildren();

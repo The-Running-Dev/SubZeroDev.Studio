@@ -38,6 +38,8 @@ async function answer(request: HostRequest): Promise<HostReply> {
       return { id: request.id, type: "playtest", result: await playtests.act(request.windowId, request.actionId, request.params) };
     case "playtest-report":
       return { id: request.id, type: "playtest", result: await playtests.report(request.windowId, request.report) };
+    case "playtest-script":
+      return { id: request.id, type: "script", result: playtests.script(request.windowId) };
     case "stop-playtest":
       playtests.stop(request.windowId);
       return { id: request.id, type: "stopped" };

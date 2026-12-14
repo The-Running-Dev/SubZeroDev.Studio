@@ -74,6 +74,9 @@ export function restartingEngineHost(start: (onExit: () => void) => EngineHost, 
     playtestReport(windowId, report) {
       return running() ? current.host.playtestReport(windowId, report) : Promise.resolve(UNAVAILABLE);
     },
+    playtestScript(windowId) {
+      return running() ? current.host.playtestScript(windowId) : Promise.resolve(UNAVAILABLE);
+    },
     stopPlaytest(windowId) {
       return running() ? current.host.stopPlaytest(windowId) : Promise.resolve();
     },

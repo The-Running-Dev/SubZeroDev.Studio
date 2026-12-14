@@ -22,6 +22,7 @@ import type {
   Result,
   ResultReport,
   SavedCampaign,
+  Script,
   StudioError,
 } from "../shared/contract.js";
 import { Batches } from "./batches.js";
@@ -190,6 +191,10 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   ipcMain.handle(CHANNELS.playtestReport, async (event, report: unknown): Promise<Result<PlaytestView, StudioError>> =>
     asStudioResult(await engineHost.playtestReport(event.sender.id, report as ResultReport)),
   );
+  ipcMain.handle(CHANNELS.playtestScript, async (event): Promise<Result<Script, StudioError>> => {
+    const script = await engineHost.playtestScript(event.sender.id);
+    return script.ok ? script : { ok: false, error: { kind: "playtest", error: script.error } };
+  });
   ipcMain.handle(CHANNELS.stopPlaytest, (event) => gate.stop(event.sender.id));
   ipcMain.handle(CHANNELS.startBatch, (event, request: unknown) => batches.start(event.sender.id, request as BatchRequest));
   ipcMain.handle(CHANNELS.cancelBatch, (event, batchId: unknown) => batches.cancel(event.sender.id, batchId as string));
@@ -253,7 +258,10 @@ async function saveLayout(path: string | null, value: unknown): Promise<Result<v
 }
 
 function createWindow(): BrowserWindow {
+  // The tests drive windows nobody should see: they take no focus, and keep running unthrottled.
+  const hidden = !app.isPackaged && process.env["STUDIO_HIDDEN_WINDOWS"] === "1";
   const window = new BrowserWindow({
+    show: !hidden,
     width: 1100,
     height: 760,
     title: "SubZeroDev Studio",
@@ -262,6 +270,8 @@ function createWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: !hidden,
+      offscreen: hidden,
     },
   });
   window.loadFile(fileURLToPath(new URL("../ui/index.html", import.meta.url))).catch((error: unknown) => console.error(error));

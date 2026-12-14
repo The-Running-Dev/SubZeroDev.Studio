@@ -52,6 +52,14 @@
           <form id="balance-setup" class="controls" novalidate>
             <label>Seeds <input id="balance-seeds" type="number" min="1" max="1000" value="20" /></label>
             <label>Step limit <input id="balance-limit" type="number" min="1" max="10000" value="500" /></label>
+            <label>Moves
+              <select id="balance-policy">
+                <option value="seeded-random">Seeded random</option>
+                <option value="script" disabled>Played route</option>
+              </select>
+            </label>
+            <button id="balance-record" type="button">Use the current playtest as the route</button>
+            <span id="balance-route" role="status"></span>
             <button id="balance-start" type="submit" disabled>Run batch</button>
             <button id="balance-cancel" type="button" disabled>Cancel</button>
             <label id="balance-host" hidden>Host results, as JSON by result id

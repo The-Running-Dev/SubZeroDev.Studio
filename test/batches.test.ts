@@ -1,7 +1,7 @@
 // The shell's side of a batch: S17.6, the one-batch-per-window rule of S17.8, and S20.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StartBatchProcess } from "../src/experiment/client.ts";
-import type { BatchEvent, BatchRequest, Finding } from "../src/shared/contract.ts";
+import type { ExperimentSetup, BatchEvent, BatchRequest, Finding } from "../src/shared/contract.ts";
 import { Batches } from "../src/shell/batches.ts";
 import { contentNumbers } from "../src/ui/candidate.ts";
 import { simulationFixture } from "./fixtures.ts";
@@ -51,7 +51,7 @@ describe("starting a batch", () => {
     ["a repeated seed", { seeds: ["1", "1"] }, "seeds"],
     ["a step limit of 0", { stepLimit: 0 }, "stepLimit"],
     ["a step limit of 10001", { stepLimit: 10_001 }, "stepLimit"],
-    ["a script, before scripts exist", { policy: { kind: "script" as const, script: { steps: [] } } }, "policy"],
+    ["a script with an entry that is no move", { policy: { kind: "script" as const, script: { steps: [{ kind: "action" }] } } as unknown as ExperimentSetup["policy"] }, "policy"],
   ])("refuses %s, naming the field (S17.6)", async (_name, setup, field) => {
     const { batches, processes } = harness();
     expect(balance(await batches.start(1, request(setup)))).toEqual({ kind: "bad-setup", field });
