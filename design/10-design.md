@@ -328,7 +328,8 @@ undo reverses it. Discard drops the candidate.
 
 **Exporting a report.** The author chooses a file; `files` writes the report as it writes a
 campaign, through a temporary file and a rename. A cancelled or failed batch exports the runs it
-has and says so.
+has and says so. The report holds the targets on screen at export, because changing them needs no
+new run, and it never replaces a campaign that is open.
 
 **Creating a campaign.** "New story-graph campaign" makes a minimal document that passes every
 check: one start node, one ending, a catalog entry and their strings. The author fills it in
