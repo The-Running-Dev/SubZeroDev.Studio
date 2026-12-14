@@ -38,6 +38,19 @@ main {
   display: none;
 }
 
+#balance-host {
+  flex-basis: 100%;
+}
+
+#balance-host[hidden] {
+  display: none;
+}
+
+#balance-host textarea {
+  display: block;
+  width: 100%;
+}
+
 #balance-runs {
   border-collapse: collapse;
 }

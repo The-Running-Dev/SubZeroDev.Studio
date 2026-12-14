@@ -4,6 +4,18 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-14 — S19: how a story batch fills choices, names metrics and takes host results
+
+**Context:** A story's choices can take whole numbers from a range, its player-visible numeric
+variables differ by campaign, and the design only says the setup holds values for each host result.
+**Chosen:** The adapter fills a whole number with the lowest, middle and highest value of the range
+the view shows. The batch opens one session before it starts to read the campaign's metrics from the
+view. The author types host results as one JSON object keyed by result id, which also covers a result
+an included campaign waits on.
+**Rejected:** Every value of a range, which multiplies without bound; reading the variables from the
+document, which restates the engine's visibility rule; a generated field per declared value, which is
+76 fields for Hollow Moon's import and cannot list an included campaign's waits.
+
 ### 2026-12-14 — A batch's start event carries the engine version and base digest
 
 Context: found while planning. `BalanceReport` holds `engineVersion` and `baseDigest`, `ui` builds the report, and `ui` has no engine package to compute a digest with.

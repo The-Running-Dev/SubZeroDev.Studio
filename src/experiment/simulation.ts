@@ -63,7 +63,7 @@ function planned(view: View): Move[] {
 const viewOf = (scene: Scene): View => (scene.view.kindView ?? {}) as View;
 
 export const simulationAdapter: KindAdapter = {
-  metrics: [
+  metrics: () => [
     { id: "steps", label: "Steps taken", unit: null },
     { id: "weeksElapsed", label: "Weeks elapsed", unit: "weeks" },
     { id: "cash", label: "Cash", unit: "cents" },

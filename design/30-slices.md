@@ -409,7 +409,7 @@ Acceptance:
 Out of scope: changing the map from a batch, story-graph (S19).
 
 ## S19 — Run a batch of a story
-Status: todo
+Status: done
 Delivers: An author of a story gets a batch for it, including a story that waits on the host game for results.
 Touches: `experiment` (the story-graph adapter, host results), `ui` (host result values in the setup)
 Depends on: S17
