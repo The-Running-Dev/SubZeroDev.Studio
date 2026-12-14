@@ -7,16 +7,18 @@ export interface BatchProcess {
   kill(): void;
 }
 
-export type StartBatchProcess = (request: BatchRequest, onEvent: (event: BatchEvent) => void, onExit: () => void) => BatchProcess;
+export type StartBatchProcess = (request: BatchRequest, skip: number, onEvent: (event: BatchEvent) => void, onExit: () => void) => BatchProcess;
 
-export const startBatchProcess: StartBatchProcess = (request, onEvent, onExit) => {
+export const startBatchProcess: StartBatchProcess = (request, skip, onEvent, onExit) => {
   const child = utilityProcess.fork(fileURLToPath(new URL("./process.js", import.meta.url)), [], { serviceName: "Studio experiment" });
   child.on("message", (event: BatchEvent) => onEvent(event));
   child.on("exit", () => onExit());
-  child.postMessage(request);
+  child.postMessage({ request, skip });
   return {
     kill: () => {
-      child.kill();
+      // Before it spawns, a process has nothing to kill yet and would go on to play the batch.
+      if (child.pid === undefined) child.once("spawn", () => child.kill());
+      else child.kill();
     },
   };
 };

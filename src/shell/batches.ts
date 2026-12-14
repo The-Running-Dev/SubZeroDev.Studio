@@ -6,10 +6,14 @@ import type { PlaytestGate } from "./playtests.js";
 
 const MAX_SEEDS = 1000;
 const MAX_STEPS = 10_000;
+/** How long a batch process may send nothing before the run it is on is given up. */
+const RUN_BUDGET_MS = 30_000;
 
 interface Running {
   readonly batchId: string;
   process: BatchProcess | null;
+  /** The time budget of the process's next message. */
+  timer?: ReturnType<typeof setTimeout> | undefined;
 }
 
 export class Batches {
@@ -40,30 +44,77 @@ export class Batches {
         this.#running.delete(windowId);
         return refused({ kind: "not-valid", findings });
       }
-      let over = false;
-      const end = (event: BatchEvent): void => {
-        over = true;
-        if (current()) this.#running.delete(windowId);
-        this.#notify(windowId, event);
-        running.process?.kill();
-      };
-      running.process = this.#start(
-        { ...request, included },
-        (event) => {
-          if (over || !current() || event.batchId !== request.batchId) return;
-          if (event.kind === "finished" || event.kind === "failed") end(event);
-          else this.#notify(windowId, event);
-        },
-        () => {
-          if (over || !current()) return;
-          end({ kind: "failed", batchId: request.batchId, error: { kind: "process-lost" } });
-        },
-      );
+
+      this.#play(windowId, running, { ...request, included });
       return { ok: true, value: undefined };
     } catch (error) {
-      if (current()) this.#running.delete(windowId);
+      // A batch cancelled while it was checked has already said so.
+      if (!current()) return { ok: true, value: undefined };
+      this.#running.delete(windowId);
       return refused({ kind: "engine-failed", message: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  /**
+   * Plays the batch in a process of its own. A process that says nothing for the time budget is
+   * killed, that run is `failed`, and a new process takes the runs after it.
+   */
+  #play(windowId: number, running: Running, request: BatchRequest): void {
+    const { batchId } = request;
+    const seeds = request.setup.seeds;
+    let recorded = 0;
+    let started = false;
+    /** Which process speaks: one that was killed is no longer heard. */
+    let generation = 0;
+    const current = (mine: number): boolean => mine === generation && this.#running.get(windowId) === running;
+    const end = (event: BatchEvent): void => {
+      clearTimeout(running.timer);
+      generation += 1;
+      this.#running.delete(windowId);
+      this.#notify(windowId, event);
+      running.process?.kill();
+    };
+    const watch = (): void => {
+      clearTimeout(running.timer);
+      running.timer = setTimeout(timedOut, RUN_BUDGET_MS);
+    };
+    const spawn = (): void => {
+      const mine = generation;
+      running.process = this.#start(
+        request,
+        recorded,
+        (event) => {
+          if (!current(mine) || event.batchId !== batchId) return;
+          if (event.kind === "finished" || event.kind === "failed") return end(event);
+          if (event.kind === "started") started = true;
+          if (event.kind === "run") recorded += 1;
+          watch();
+          this.#notify(windowId, event);
+        },
+        () => {
+          if (current(mine)) end({ kind: "failed", batchId, error: { kind: "process-lost" } });
+        },
+      );
+      watch();
+    };
+    const timedOut = (): void => {
+      // Before the batch starts there is no run to give up.
+      if (!started) return end({ kind: "failed", batchId, error: { kind: "engine-failed", message: "The campaign did not start within 30 seconds." } });
+      // Every run is recorded; only the process's last word is missing.
+      if (recorded >= seeds.length) return end({ kind: "finished", batchId });
+      generation += 1;
+      running.process?.kill();
+      const seed = seeds[recorded] as string;
+      recorded += 1;
+      this.#notify(windowId, {
+        kind: "run",
+        batchId,
+        record: { arm: "base", seed, status: "failed", reason: "timeout", steps: [], refusals: [], ending: null, metrics: { steps: 0 } },
+      });
+      if (recorded >= seeds.length) end({ kind: "finished", batchId });
+      else spawn();
+    };
+    spawn();
   }
 
   /** Ends the window's batch if it is this one, and says so. */
@@ -77,6 +128,7 @@ export class Batches {
   stop(windowId: number): void {
     const running = this.#running.get(windowId);
     this.#running.delete(windowId);
+    clearTimeout(running?.timer);
     running?.process?.kill();
   }
 }

@@ -1,7 +1,7 @@
 // The batch runner against the real engine: S17.1 to S17.5.
 import { fromPortable } from "@the-running-dev/game-engine";
 import { createPlaytest } from "@the-running-dev/game-engine/authoring";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runBatch } from "../src/experiment/runner.ts";
 import { simulationAdapter } from "../src/experiment/simulation.ts";
 import type { BatchEvent, BatchRequest, PortableCampaign, RunRecord } from "../src/shared/contract.ts";
@@ -78,6 +78,23 @@ describe("a batch of a simulation", () => {
     const submitted = records.flatMap((record) => record.steps.map((step) => (step.kind === "action" ? step.params?.["actionType"] : undefined)));
     expect(submitted.filter((type) => started.notExercised.includes(String(type)))).toEqual([]);
     expect(submitted.length).toBeGreaterThan(0);
+  });
+
+  it("fails the run that throws, with the message, and goes on (S20.2)", async () => {
+    const moves = vi.spyOn(simulationAdapter, "moves").mockImplementationOnce(() => {
+      throw new Error("broken");
+    });
+    const { events, records } = await play(request(campaign, ["1", "2"]));
+    moves.mockRestore();
+    expect(records[0]).toMatchObject({ status: "failed", reason: "broken" });
+    expect(records[1]?.status).not.toBe("failed");
+    expect(events.at(-1)?.kind).toBe("finished");
+  });
+
+  it("leaves out the runs already recorded, without starting the batch again (S20.3)", async () => {
+    const events: BatchEvent[] = [];
+    await runBatch(request(campaign, ["1", "2", "3"]), (event) => events.push(event), 2);
+    expect(events.map((event) => (event.kind === "run" ? event.record.seed : event.kind))).toEqual(["3", "finished"]);
   });
 
   it("cuts a run off at the step limit", async () => {

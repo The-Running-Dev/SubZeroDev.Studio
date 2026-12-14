@@ -58,6 +58,24 @@ describe("the balancing view", () => {
     });
   });
 
+  it("cancels a batch, keeps its runs and ignores an old batch's events (S20.1, S20.5)", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window, _path, app) => {
+      await window.fill("#balance-seeds", "1000");
+      await window.click("#balance-start");
+      await window.waitForSelector("#balance-runs tr:nth-child(2)", { timeout: 60_000 });
+      await window.click("#balance-cancel");
+      await window.waitForFunction(() => document.getElementById("balance-status")?.textContent?.startsWith("Cancelled: incomplete"));
+      const rows = () => window.$$eval("#balance-runs tr", (lines) => lines.length);
+      const kept = await rows();
+      expect(kept).toBeGreaterThan(1);
+      expect(await window.isDisabled("#balance-cancel")).toBe(true);
+
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send("studio:batch-event", { kind: "finished", batchId: "old" }));
+      expect(await window.textContent("#balance-status")).toContain("Cancelled: incomplete");
+      expect(await rows()).toBe(kept);
+    });
+  });
+
   it("ends the batch of a campaign a new story replaces", { timeout: 120_000 }, async () => {
     await withSimulation(async (window) => {
       await window.fill("#balance-seeds", "1000");

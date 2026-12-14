@@ -4,6 +4,15 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-14 — S20: the time budget is a run's, and a batch that never starts is not restarted
+
+**Context:** A batch process sends one message per run, so 30 seconds without a message is 30 seconds
+on one run. The contract does not say what a silence before the batch's `started` message is.
+**Chosen:** A run longer than 30 seconds is `failed` with `timeout` even if it is still moving. A
+silence before `started` fails the batch with `engine-failed`, and no new process is started.
+**Rejected:** A heartbeat message within a run, which adds an event kind to see the difference between
+a slow run and a hung one; restarting before `started`, which leaves the batch without its metrics.
+
 ### 2026-12-14 — S19: how a story batch fills choices, names metrics and takes host results
 
 **Context:** A story's choices can take whole numbers from a range, its player-visible numeric

@@ -1,5 +1,5 @@
-// The shell's side of a batch: S17.6 and the one-batch-per-window rule of S17.8.
-import { describe, expect, it } from "vitest";
+// The shell's side of a batch: S17.6, the one-batch-per-window rule of S17.8, and S20.
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StartBatchProcess } from "../src/experiment/client.ts";
 import type { BatchEvent, BatchRequest, Finding } from "../src/shared/contract.ts";
 import { Batches } from "../src/shell/batches.ts";
@@ -20,9 +20,9 @@ function request(setup: Partial<BatchRequest["setup"]> = {}): BatchRequest {
 }
 
 function harness(findings: readonly Finding[] = []) {
-  const processes: { request: BatchRequest; send: (event: BatchEvent) => void; exit: () => void; killed: boolean }[] = [];
-  const start: StartBatchProcess = (batch, send, exit) => {
-    const process = { request: batch, send, exit, killed: false };
+  const processes: { request: BatchRequest; skip: number; send: (event: BatchEvent) => void; exit: () => void; killed: boolean }[] = [];
+  const start: StartBatchProcess = (batch, skip, send, exit) => {
+    const process = { request: batch, skip, send, exit, killed: false };
     processes.push(process);
     return {
       kill: () => {
@@ -101,5 +101,94 @@ describe("starting a batch", () => {
     processes[0]!.exit();
     expect(processes[0]!.killed).toBe(true);
     expect(events).toEqual([]);
+  });
+});
+
+describe("a batch that hangs or is stopped", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const started: BatchEvent = { kind: "started", batchId: "batch", engineVersion: "0", baseDigest: "d", metrics: [], notExercised: [] };
+  const run = (seed: string): BatchEvent => ({
+    kind: "run",
+    batchId: "batch",
+    record: { arm: "base", seed, status: "completed", reason: null, steps: [], refusals: [], ending: null, metrics: { steps: 0 } },
+  });
+  const seeds = (events: readonly [number, BatchEvent][]) => events.flatMap(([, event]) => (event.kind === "run" ? [`${event.record.seed} ${event.record.reason ?? event.record.status}`] : []));
+
+  it("gives up a silent run and has a new process take the rest (S20.3)", async () => {
+    vi.useFakeTimers();
+    const { batches, processes, events } = harness();
+    await batches.start(1, request({ seeds: ["1", "2", "3"] }));
+    processes[0]!.send(started);
+    processes[0]!.send(run("1"));
+    vi.advanceTimersByTime(29_999);
+    expect(processes).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(processes[0]!.killed).toBe(true);
+    expect(processes[1]!.skip).toBe(2);
+    // The killed process is no longer heard.
+    processes[0]!.send(run("2"));
+    processes[0]!.exit();
+    processes[1]!.send(run("3"));
+    processes[1]!.send({ kind: "finished", batchId: "batch" });
+    expect(seeds(events)).toEqual(["1 completed", "2 timeout", "3 completed"]);
+    expect(events.at(-1)![1].kind).toBe("finished");
+  });
+
+  it("finishes when the run it gives up is the last (S20.3)", async () => {
+    vi.useFakeTimers();
+    const { batches, processes, events } = harness();
+    await batches.start(1, request());
+    processes[0]!.send(started);
+    vi.advanceTimersByTime(30_000);
+    expect(processes).toHaveLength(1);
+    expect(seeds(events)).toEqual(["1 timeout"]);
+    expect(events.at(-1)![1].kind).toBe("finished");
+  });
+
+  it("gives up no run once every run is recorded", async () => {
+    vi.useFakeTimers();
+    const { batches, processes, events } = harness();
+    await batches.start(1, request());
+    processes[0]!.send(started);
+    processes[0]!.send(run("1"));
+    vi.advanceTimersByTime(30_000);
+    expect(seeds(events)).toEqual(["1 completed"]);
+    expect(events.at(-1)![1].kind).toBe("finished");
+  });
+
+  it("stays cancelled when the check it was waiting on then fails", async () => {
+    let fail = (_error: Error): void => {};
+    const events: BatchEvent[] = [];
+    const batches = new Batches(
+      { verdict: () => new Promise<never>((_resolve, reject) => (fail = reject)) },
+      () => ({ kill: () => {} }),
+      (_windowId, event) => events.push(event),
+    );
+    const starting = batches.start(1, request());
+    batches.cancel(1, "batch");
+    fail(new Error("host gone"));
+    expect(await starting).toEqual({ ok: true, value: undefined });
+    expect(events.map((event) => event.kind)).toEqual(["cancelled"]);
+  });
+
+  it("fails a batch that never starts", async () => {
+    vi.useFakeTimers();
+    const { batches, events } = harness();
+    await batches.start(1, request());
+    vi.advanceTimersByTime(30_000);
+    expect(events).toMatchObject([[1, { kind: "failed", error: { kind: "engine-failed" } }]]);
+  });
+
+  it("does not restart a process that exits, or time a cancelled one (S20.1, S20.4)", async () => {
+    vi.useFakeTimers();
+    const { batches, processes, events } = harness();
+    await batches.start(1, request({ seeds: ["1", "2"] }));
+    processes[0]!.exit();
+    await batches.start(2, request());
+    batches.cancel(2, "batch");
+    vi.advanceTimersByTime(60_000);
+    expect(processes).toHaveLength(2);
+    expect(events.map(([, event]) => event.kind)).toEqual(["failed", "cancelled"]);
   });
 });

@@ -17,18 +17,9 @@ export async function runBatch(request: BatchRequest, emit: (event: BatchEvent) 
     const kind = base.campaign.kindId;
     const adapter = ADAPTERS[kind];
     if (!adapter) throw new Error(`Studio cannot balance a ${kind} campaign yet.`);
-    // A campaign that does not build fails the batch, not each of its runs.
-    const first = await firstScene(base, included, setup.seeds);
-    // An included campaign's variables keep its own label keys.
-    const strings = Object.assign({}, ...included.map((campaign) => campaign.strings), base.strings) as Record<string, string>;
-    emit({
-      kind: "started",
-      batchId,
-      engineVersion: ENGINE_VERSION,
-      baseDigest: await digestPortableCampaign(base),
-      metrics: adapter.metrics(first, strings),
-      notExercised: adapter.notExercised,
-    });
+    // The process that takes over after a timeout goes on where the last one stopped: the batch has
+    // already started.
+    if (skip === 0) emit(await started(batchId, adapter, base, included, setup.seeds));
     for (const seed of setup.seeds.slice(skip)) {
       emit({ kind: "run", batchId, record: await run(adapter, base, included, seed, setup) });
     }
@@ -36,6 +27,27 @@ export async function runBatch(request: BatchRequest, emit: (event: BatchEvent) 
   } catch (error) {
     emit({ kind: "failed", batchId, error: { kind: "engine-failed", message: message(error) } });
   }
+}
+
+async function started(
+  batchId: string,
+  adapter: KindAdapter,
+  base: PortableCampaign,
+  included: readonly PortableCampaign[],
+  seeds: readonly string[],
+): Promise<BatchEvent> {
+  // A campaign that does not build fails the batch, not each of its runs.
+  const first = await firstScene(base, included, seeds);
+  // An included campaign's variables keep its own label keys.
+  const strings = Object.assign({}, ...included.map((campaign) => campaign.strings), base.strings) as Record<string, string>;
+  return {
+    kind: "started",
+    batchId,
+    engineVersion: ENGINE_VERSION,
+    baseDigest: await digestPortableCampaign(base),
+    metrics: adapter.metrics(first, strings),
+    notExercised: adapter.notExercised,
+  };
 }
 
 /**
