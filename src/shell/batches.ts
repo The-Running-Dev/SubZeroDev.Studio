@@ -109,7 +109,7 @@ export class Batches {
       this.#notify(windowId, {
         kind: "run",
         batchId,
-        record: { arm: "base", seed, status: "failed", reason: "timeout", steps: [], refusals: [], ending: null, metrics: { steps: 0 } },
+        record: { arm: "base", seed, status: "failed", reason: "timeout", steps: [], refusals: [], ending: null, metrics: {} },
       });
       if (recorded >= seeds.length) end({ kind: "finished", batchId });
       else spawn();
