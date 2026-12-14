@@ -1,7 +1,7 @@
 // A change to try: which numbers it offers, what it builds and the per-seed differences (S22.3).
 import { describe, expect, it } from "vitest";
-import type { RunRecord } from "../src/shared/contract.ts";
-import { candidateOf, contentNumbers, differences } from "../src/ui/candidate.ts";
+import type { PortableCampaign, RunRecord } from "../src/shared/contract.ts";
+import { candidateOf, contentNumbers, differences, holderOf } from "../src/ui/candidate.ts";
 import { simulationFixture } from "./fixtures.ts";
 
 function record(arm: RunRecord["arm"], seed: string, cash: number | null): RunRecord {
@@ -23,6 +23,14 @@ describe("a change to try", () => {
   it.each(["", "  ", "lots", "Infinity"])("is none for %j", (text) => {
     const document = simulationFixture();
     expect(candidateOf(document, contentNumbers(document)[0]!.at, text)).toBeNull();
+  });
+
+  it("tells a number's holder from the one that takes its pointer", () => {
+    const document = simulationFixture();
+    const rows = (...values: number[]) => ({ ...document, campaign: { ...document.campaign, content: { rows: values.map((pay, id) => ({ id: `r${values.length}-${id}`, pay })) } } }) as unknown as PortableCampaign;
+    const at = "/campaign/content/rows/0/pay";
+    expect(holderOf(rows(1, 1), at)).toBe(holderOf(rows(1, 1), at));
+    expect(holderOf(rows(1, 1), at)).not.toBe(holderOf(rows(1), at));
   });
 
   it("differs seed by seed, with no value where either run has none (S22.3)", () => {

@@ -69,6 +69,7 @@ describe("starting a batch", () => {
     ["a text in place of a number", [{ ...replace, value: "1" }]],
     ["a number in place of no number", [{ op: "replace", path: "/campaign/id", value: 1 }]],
     ["a path that names nothing", [{ op: "replace", path: "/campaign/content/__proto__/x", value: 1 }]],
+    ["an array's length", [{ op: "replace", path: `${contentNumbers(simulationFixture()).find(({ at }) => /\/\d+\//.test(at))!.at.replace(/\/\d+\/.*$/, "")}/length`, value: 0 }]],
   ])("refuses a candidate of %s (S22.1)", async (_name, operations) => {
     const { batches, processes } = harness();
     expect(balance(await batches.start(1, { ...request(), candidate: tried(operations) }))).toEqual({ kind: "bad-setup", field: "candidate" });

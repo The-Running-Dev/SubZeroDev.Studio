@@ -19,6 +19,16 @@ export function contentNumbers(document: PortableCampaign): ContentNumber[] {
   return found;
 }
 
+/** The text of the object or array holding the number at `at`, or "" when there is none. */
+export function holderOf(document: PortableCampaign, at: string): string {
+  let holder: unknown = document;
+  for (const token of at.split("/").slice(1, -1)) {
+    const key = token.replaceAll("~1", "/").replaceAll("~0", "~");
+    holder = typeof holder === "object" && holder !== null ? (holder as Record<string, unknown>)[key] : undefined;
+  }
+  return JSON.stringify(holder) ?? "";
+}
+
 /** The candidate that replaces the number at `at` with what was typed, or null when that is not a number. */
 export function candidateOf(document: PortableCampaign, at: string, text: string): BatchRequest["candidate"] {
   const before = contentNumbers(document).find((number) => number.at === at)?.value;

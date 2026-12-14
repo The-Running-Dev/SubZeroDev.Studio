@@ -178,7 +178,8 @@ function changed(base: PortableCampaign, change: NonNullable<BatchRequest["candi
   const last = keys.pop() as string;
   let at = copy;
   for (const key of keys) at = typeof at === "object" && at !== null && Object.hasOwn(at, key) ? (at as Record<string, unknown>)[key] : null;
-  if (typeof at !== "object" || at === null || !Object.hasOwn(at, last) || typeof (at as Record<string, unknown>)[last] !== "number") return null;
+  // An array's `length` is a number too, and writing it would drop rows.
+  if (typeof at !== "object" || at === null || (Array.isArray(at) && last === "length") || !Object.hasOwn(at, last) || typeof (at as Record<string, unknown>)[last] !== "number") return null;
   (at as Record<string, unknown>)[last] = value;
   return copy as PortableCampaign;
 }

@@ -111,6 +111,11 @@ describe("the balancing view", () => {
       expect(await label()).toBe(before);
 
       await run();
+      // A Run that is refused leaves the finished batch as it was.
+      await window.fill("#balance-change-value", "");
+      await window.click("#balance-start");
+      expect(await window.getAttribute("#balance-status", "data-state")).toBe("failed");
+      expect(await window.isDisabled("#balance-accept")).toBe(false);
       await window.click("#balance-accept");
       expect(await label()).not.toBe(before);
       expect(await window.textContent("#balance-stale")).toContain("Stale");

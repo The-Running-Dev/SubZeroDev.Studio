@@ -1,7 +1,7 @@
 // The balancing view: the author sets how many seeds and how long a run may be, starts a batch and
 // sees every run as it arrives. It only reads the campaign: a batch changes nothing in it.
 import type { ActionParams, Arm, BatchEvent, BatchRequest, Edit, Finding, MetricInfo, OpenCampaign, PortableCampaign, Revision, RunRecord, StudioApi, Target } from "../shared/contract.js";
-import { candidateOf, contentNumbers, differences } from "./candidate.js";
+import { candidateOf, contentNumbers, differences, holderOf } from "./candidate.js";
 import { judge, summarize, toTarget } from "./summaries.js";
 
 /** Kinds with a kind adapter; each balancing slice adds its own. */
@@ -88,6 +88,10 @@ export function createBalanceView(
   let records: RunRecord[] = [];
   /** What the batch on screen started from and tried. */
   let batch: { readonly revision: Revision; readonly candidate: BatchRequest["candidate"] } | null = null;
+  /** Whether the batch on screen ran to its end. */
+  let finished = false;
+  /** The revision the candidate findings on screen are of. */
+  let found: Revision | null = null;
   /** The document whose numbers the change list offers. */
   let listed: PortableCampaign | null = null;
   /** Each target row, with what it says now. */
@@ -106,8 +110,9 @@ export function createBalanceView(
     const tried = batch !== null && batch.candidate !== null;
     const isStale = batch !== null && campaign !== null && campaign.revision !== batch.revision;
     stale.textContent = isStale ? "Stale: the campaign changed since this batch." : "";
-    acceptButton.disabled = !tried || isStale || status.dataset["state"] !== "finished";
+    acceptButton.disabled = !tried || isStale || !finished;
     discard.disabled = !tried;
+    if (found !== null && campaign !== null && campaign.revision !== found) problems.replaceChildren();
   };
   const row = (cells: readonly string[], cell: "td" | "th" = "td"): HTMLTableRowElement => {
     const line = document.createElement("tr");
@@ -199,6 +204,8 @@ export function createBalanceView(
   const clear = (): void => {
     records = [];
     batch = null;
+    finished = false;
+    found = null;
     differs.replaceChildren();
     problems.replaceChildren();
     summaries.replaceChildren();
@@ -227,6 +234,7 @@ export function createBalanceView(
         show("running", `${++runs} of ${total} runs…`);
         return;
       case "finished":
+        finished = true;
         show("finished", `Finished: ${runs} of ${total} runs.`);
         summed();
         return;
@@ -294,6 +302,7 @@ export function createBalanceView(
           const findings: readonly Finding[] = error.kind === "balance" && error.error.kind === "not-valid" ? error.error.findings : [];
           // Nothing started, so there is nothing to accept.
           batch = null;
+          found = campaign?.revision ?? null;
           for (const finding of findings) problems.appendChild(document.createElement("li")).textContent = `${finding.severity}: ${finding.message}`;
           show("failed", describeError(error));
         },
@@ -313,14 +322,16 @@ export function createBalanceView(
     changeAt.value = changeValue.value = "";
     show("idle", "");
   });
-  /** The change list, keeping the chosen number while the campaign still has it. */
+  /** The change list, keeping the choice only while what holds the chosen number is unchanged. */
   const list = (document_: PortableCampaign): void => {
     if (document_ === listed) return;
-    listed = document_;
     const chosen = changeAt.value;
+    // A pointer holds array positions, so after a deletion it can name another row's number.
+    const keep = chosen !== "" && listed !== null && holderOf(listed, chosen) === holderOf(document_, chosen);
+    listed = document_;
     changeAt.replaceChildren(new Option("Nothing", ""), ...contentNumbers(document_).map(({ at, value }) => new Option(`${at.replace("/campaign/content/", "")} (${value})`, at)));
-    changeAt.value = chosen;
-    if (changeAt.selectedIndex < 0) changeAt.value = "";
+    changeAt.value = keep ? chosen : "";
+    if (chosen !== "" && !keep) changeValue.value = "";
   };
 
   return {
