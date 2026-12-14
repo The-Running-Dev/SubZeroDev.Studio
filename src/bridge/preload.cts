@@ -1,7 +1,7 @@
 // The window side of `bridge`. A sandboxed preload loads no module but `electron`, so the channel
 // names from `channels.ts` are repeated here; `test/bridge.test.ts` checks the two agree.
 import electron = require("electron");
-import type { MenuCommand, StudioApi } from "../shared/contract.js";
+import type { BatchEvent, MenuCommand, StudioApi } from "../shared/contract.js";
 
 const { contextBridge, ipcRenderer } = electron;
 
@@ -20,12 +20,21 @@ const studio: StudioApi = {
   nextRecovery: (answer) => ipcRenderer.invoke("studio:next-recovery", answer),
   reloadFromDisk: () => ipcRenderer.invoke("studio:reload-from-disk"),
   restartChecks: () => ipcRenderer.invoke("studio:restart-checks"),
+  startBatch: (request) => ipcRenderer.invoke("studio:start-batch", request),
+  cancelBatch: (batchId) => ipcRenderer.invoke("studio:cancel-batch", batchId),
   // Each listener gets the message only, never the IPC event, which would hand the window `sender`.
   onMenuCommand: (listener) => {
     const forward = (_event: unknown, command: MenuCommand) => listener(command);
     ipcRenderer.on("studio:menu-command", forward);
     return () => {
       ipcRenderer.removeListener("studio:menu-command", forward);
+    };
+  },
+  onBatchEvent: (listener) => {
+    const forward = (_event: unknown, batchEvent: BatchEvent) => listener(batchEvent);
+    ipcRenderer.on("studio:batch-event", forward);
+    return () => {
+      ipcRenderer.removeListener("studio:batch-event", forward);
     };
   },
   onExternalChange: (listener) => {

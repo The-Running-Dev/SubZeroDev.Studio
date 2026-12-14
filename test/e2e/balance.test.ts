@@ -1,0 +1,119 @@
+// The balancing view through the built application: S17.7 and S17.8. Needs a build: `npm test` builds
+// first.
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import type { StudioApi } from "../../src/shared/contract.ts";
+import { simulationFixture } from "../fixtures.ts";
+import { writeFiles } from "../support.ts";
+
+const electron = createRequire(import.meta.url)("electron") as string;
+// No trailing separator: on Windows one would escape the quote that ends the argument.
+const root = dirname(fileURLToPath(new URL("../../package.json", import.meta.url)));
+
+async function withSimulation(body: (window: Page, path: string, app: ElectronApplication) => Promise<void>): Promise<void> {
+  const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+  delete env["ELECTRON_RUN_AS_NODE"];
+  const path = join(writeFiles({ "sim.campaign.json": JSON.stringify(simulationFixture(), null, 2) }), "sim.campaign.json");
+  const app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${writeFiles({})}`], env, timeout: 60_000 });
+  try {
+    await app.evaluate(({ dialog }, opened) => {
+      dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [opened] })) as typeof dialog.showOpenDialog;
+      // Closing a window with unsaved changes asks; answer "Discard" so the app can close.
+      dialog.showMessageBoxSync = (() => 0) as typeof dialog.showMessageBoxSync;
+    }, path);
+    const window = await app.firstWindow();
+    await window.click("#open");
+    await window.click("#balance-panel summary");
+    await window.waitForSelector("#balance-start:enabled", { timeout: 60_000 });
+    await body(window, path, app);
+  } finally {
+    await app.close();
+  }
+}
+
+const batchState = (window: Page): Promise<string | undefined> => window.evaluate(() => document.getElementById("balance-status")?.dataset["state"]);
+
+describe("the balancing view", () => {
+  it("runs a batch, lists every run and changes nothing in the campaign (S17.7)", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window, path) => {
+      const bytes = readFileSync(path);
+      const shown = () => window.evaluate(() => ({ title: document.title, revision: document.body.dataset["revision"] }));
+      const before = await shown();
+      expect(await window.inputValue("#balance-seeds")).toBe("20");
+      expect(await window.inputValue("#balance-limit")).toBe("500");
+
+      await window.click("#balance-start");
+      await window.waitForFunction(() => ["finished", "failed"].includes(document.getElementById("balance-status")?.dataset["state"] ?? ""), undefined, { timeout: 60_000 });
+
+      expect(await window.textContent("#balance-status")).toBe("Finished: 20 of 20 runs.");
+      const rows = await window.$$eval("#balance-runs tr", (lines) => lines.map((line) => Array.from(line.children, (cell) => cell.textContent ?? "")));
+      expect(rows[0]).toEqual(["Seed", "Status", "Reason", "Ending", "Steps taken", "Weeks elapsed (weeks)", "Cash (cents)", "Goals met"]);
+      expect(rows.slice(1).map((row) => row[0])).toEqual(Array.from({ length: 20 }, (_, index) => String(index + 1)));
+      expect(await shown()).toEqual(before);
+      expect(readFileSync(path)).toEqual(bytes);
+    });
+  });
+
+  it("ends the batch of a campaign a new story replaces", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window) => {
+      await window.fill("#balance-seeds", "1000");
+      await window.click("#balance-start");
+      await window.waitForSelector("#balance-runs tr:nth-child(2)", { timeout: 60_000 });
+      await window.click("#new");
+      await window.click("#new-story-create");
+      await window.waitForSelector("#balance", { state: "hidden" });
+
+      const next = await window.evaluate(async (campaign) => {
+        const studio = (globalThis as unknown as { studio: StudioApi }).studio;
+        return studio.startBatch({
+          batchId: "next",
+          baseRevision: 1,
+          base: campaign,
+          candidate: null,
+          included: [],
+          setup: { policy: { kind: "seeded-random" }, seeds: ["1"], stepLimit: 10, targets: [], hostResults: {} },
+        });
+      }, simulationFixture());
+      expect(next).toEqual({ ok: true, value: undefined });
+    });
+  });
+
+  it("refuses a seed count that is not a whole number", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window) => {
+      await window.fill("#balance-seeds", "2.7");
+      await window.click("#balance-start");
+      await window.waitForFunction(() => document.getElementById("balance-status")?.dataset["state"] === "failed", undefined, { timeout: 60_000 });
+      expect(await window.textContent("#balance-status")).toContain('"seeds"');
+    });
+  });
+
+  it("leaves checks and playtests answering while a batch runs, and refuses a second (S17.8)", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window) => {
+      await window.fill("#balance-seeds", "1000");
+      await window.click("#balance-start");
+      await window.waitForSelector("#balance-runs tr:nth-child(2)", { timeout: 60_000 });
+
+      const answers = await window.evaluate(async (campaign) => {
+        const studio = (globalThis as unknown as { studio: StudioApi }).studio;
+        const second = await studio.startBatch({
+          batchId: "second",
+          baseRevision: 1,
+          base: campaign,
+          candidate: null,
+          included: [],
+          setup: { policy: { kind: "seeded-random" }, seeds: ["1"], stepLimit: 10, targets: [], hostResults: {} },
+        });
+        const check = await studio.check(campaign, 1);
+        const playtest = await studio.startPlaytest(campaign, 1);
+        return { second, check: check.ok, playtest: playtest.ok };
+      }, simulationFixture());
+
+      expect(answers).toEqual({ second: { ok: false, error: { kind: "balance", error: { kind: "busy" } } }, check: true, playtest: true });
+      expect(await batchState(window)).toBe("running");
+    });
+  });
+});

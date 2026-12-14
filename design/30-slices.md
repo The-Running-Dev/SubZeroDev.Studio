@@ -372,7 +372,7 @@ world-graph and story-graph. Where they are not, the slice stops and the gap is 
 release needs S17 to S24.
 
 ## S17 — Run a batch of a simulation
-Status: todo
+Status: done
 Delivers: An author of a simulation has Studio play it many times on its own and sees what happened in every run.
 Touches: `experiment` (the batch process, seeded random policy, the simulation adapter), `shell` (starting it),
          `bridge` (`startBatch`, `onBatchEvent`), `ui` (the balancing view), the packaged smoke test

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, webContents, type BaseWindow } from "electron";
 import { startEngineHost } from "../engine-host/client.js";
+import { startBatchProcess } from "../experiment/client.js";
 import { CHANNELS, EVENTS } from "../bridge/channels.js";
 import { asLayout, writeLayout } from "../files/layout.js";
 import { recoveryFiles } from "../files/recovery.js";
@@ -12,6 +13,7 @@ import { settingsFiles } from "../files/settings.js";
 import { watchCampaignFile } from "../files/watch.js";
 import type {
   ActionParams,
+  BatchRequest,
   CheckResult,
   OpenedCampaign,
   PlaytestView,
@@ -22,6 +24,7 @@ import type {
   SavedCampaign,
   StudioError,
 } from "../shared/contract.js";
+import { Batches } from "./batches.js";
 import { discardPrompt, unsavedName } from "./close.js";
 import { restartingEngineHost, type RestartingEngineHost } from "./engine.js";
 import { pathFromArgs } from "./launch.js";
@@ -58,6 +61,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
 
   const files = new WindowFiles(saveCampaignFile);
   const gate = new PlaytestGate(engineHost, (windowId) => files.pathOf(windowId));
+  const batches = new Batches(gate, startBatchProcess, (windowId, event) => webContents.fromId(windowId)?.send(EVENTS.batch, event));
   const recovery = new WindowRecovery(
     recoveryFiles(options.recoveryFolder ?? join(app.getPath("userData"), "recovery")),
     () => `unsaved-${randomBytes(8).toString("hex")}`,
@@ -107,6 +111,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
       void recent.add(opened.value.path);
       // A playtest belongs to the campaign it started from; another campaign ends it.
       await gate.stop(windowId);
+      batches.stop(windowId);
       return opened;
     }
     // A recent file that is gone leaves the list.
@@ -186,6 +191,8 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     asStudioResult(await engineHost.playtestReport(event.sender.id, report as ResultReport)),
   );
   ipcMain.handle(CHANNELS.stopPlaytest, (event) => gate.stop(event.sender.id));
+  ipcMain.handle(CHANNELS.startBatch, (event, request: unknown) => batches.start(event.sender.id, request as BatchRequest));
+  ipcMain.handle(CHANNELS.cancelBatch, (event, batchId: unknown) => batches.cancel(event.sender.id, batchId as string));
   ipcMain.handle(CHANNELS.writeLayout, (event, layout: unknown): Promise<Result<void, StudioError>> => saveLayout(files.pathOf(event.sender.id), layout));
   ipcMain.handle(CHANNELS.writeRecovery, async (event, document: unknown, campaignPath: unknown): Promise<Result<void, StudioError>> => {
     // The recovery files check the document's shape.
@@ -229,6 +236,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     files.closed(windowId);
     outside.closed(windowId);
     void gate.closed(windowId);
+    batches.stop(windowId);
     // A window closes clean or discarded: either way its recovery copies go.
     closing = recovery.closed(windowId).catch((error: unknown) => console.error(error));
   });

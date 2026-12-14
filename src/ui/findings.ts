@@ -1,6 +1,6 @@
 // Pure presentation helpers for the findings window: no DOM, so they are unit-tested under Node.
 import { STORY_GRAPH_ID } from "../document/graph.js";
-import type { FileError, Finding, StudioError } from "../shared/contract.js";
+import type { BalanceError, FileError, Finding, StudioError } from "../shared/contract.js";
 import { describePlaytestError } from "./playtest.js";
 
 /**
@@ -55,6 +55,23 @@ export function describeStudioError(error: StudioError): string {
       return `${error.path} is already open in another window.`;
     case "playtest":
       return describePlaytestError(error.error);
+    case "balance":
+      return describeBalanceError(error.error);
+  }
+}
+
+function describeBalanceError(error: BalanceError): string {
+  switch (error.kind) {
+    case "not-valid":
+      return "The campaign has errors, so no batch started. Fix them and start again.";
+    case "bad-setup":
+      return `The batch was not started: "${error.field}" is outside its limits.`;
+    case "busy":
+      return "A batch is already running in this window. Start again when it ends.";
+    case "engine-failed":
+      return `The engine failed, so the batch ended: ${error.message}`;
+    case "process-lost":
+      return "The batch's process stopped before it finished. The runs received are kept; start it again.";
   }
 }
 

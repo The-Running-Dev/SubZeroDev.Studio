@@ -216,6 +216,93 @@ export type PlaytestError =
   | { readonly kind: "engine-failed"; readonly message: string }
   | { readonly kind: "host-unavailable" };
 
+/** One move a run made: an action the engine accepted, or a host result that was reported. */
+export type ScriptStep =
+  | { readonly kind: "action"; readonly actionId: string; readonly params?: ActionParams }
+  | { readonly kind: "result"; readonly report: ResultReport };
+
+export interface Script {
+  readonly steps: readonly ScriptStep[];
+}
+
+export type Policy = { readonly kind: "seeded-random" } | { readonly kind: "script"; readonly script: Script };
+
+export type Target =
+  | { readonly metricId: string; readonly min?: number; readonly max?: number }
+  | { readonly metricId: "ending"; readonly equals: string };
+
+export interface ExperimentSetup {
+  readonly policy: Policy;
+  /** 1 to 1000, unique. */
+  readonly seeds: readonly string[];
+  /** 1 to 10000. */
+  readonly stepLimit: number;
+  readonly targets: readonly Target[];
+  /** By result id. */
+  readonly hostResults: Readonly<Record<string, ActionParams>>;
+}
+
+export interface Candidate {
+  /** One `replace`, a number by a number. */
+  readonly edit: Edit;
+  readonly before: number;
+  readonly after: number;
+}
+
+export interface BatchRequest {
+  readonly batchId: string;
+  readonly baseRevision: Revision;
+  readonly base: PortableCampaign;
+  readonly candidate: { readonly change: Candidate; readonly document: PortableCampaign } | null;
+  /** The campaigns `base` includes; `shell` fills it. */
+  readonly included: readonly PortableCampaign[];
+  readonly setup: ExperimentSetup;
+}
+
+export type Arm = "base" | "candidate";
+export type RunStatus = "completed" | "cut-off" | "stuck" | "diverged" | "blocked" | "failed";
+
+export interface RunRecord {
+  readonly arm: Arm;
+  readonly seed: string;
+  readonly status: RunStatus;
+  /** Why, for every status but `completed`. */
+  readonly reason: string | null;
+  /** What was submitted and accepted. */
+  readonly steps: readonly ScriptStep[];
+  readonly refusals: readonly { readonly step: number; readonly actionId: string; readonly code: string }[];
+  readonly ending: string | null;
+  /** By metric id; an absent metric was unavailable. */
+  readonly metrics: Readonly<Record<string, number>>;
+}
+
+export interface MetricInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly unit: string | null;
+}
+
+export type BalanceError =
+  | { readonly kind: "not-valid"; readonly findings: readonly Finding[] }
+  | { readonly kind: "bad-setup"; readonly field: string }
+  | { readonly kind: "busy" }
+  | { readonly kind: "engine-failed"; readonly message: string }
+  | { readonly kind: "process-lost" };
+
+export type BatchEvent =
+  | {
+      readonly kind: "started";
+      readonly batchId: string;
+      readonly engineVersion: string;
+      readonly baseDigest: string;
+      readonly metrics: readonly MetricInfo[];
+      readonly notExercised: readonly string[];
+    }
+  | { readonly kind: "run"; readonly batchId: string; readonly record: RunRecord }
+  | { readonly kind: "finished"; readonly batchId: string }
+  | { readonly kind: "cancelled"; readonly batchId: string }
+  | { readonly kind: "failed"; readonly batchId: string; readonly error: BalanceError };
+
 export type MenuCommand =
   | "new-story-graph" | "open" | "save" | "save-as" | "undo" | "redo"
   | "start-playtest" | "stop-playtest" | "close";
@@ -224,7 +311,8 @@ export type StudioError =
   | { readonly kind: "file"; readonly error: FileError }
   | { readonly kind: "playtest"; readonly error: PlaytestError }
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
-  | { readonly kind: "already-open"; readonly path: string };
+  | { readonly kind: "already-open"; readonly path: string }
+  | { readonly kind: "balance"; readonly error: BalanceError };
 
 /** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls, S5 `writeLayout`, S8 `saveAs`, S9 `writeRecovery` and `nextRecovery`, S10 `reloadFromDisk`, `restartChecks`, `onExternalChange` and `onOpenPath`; later slices add the rest. */
 export interface StudioApi {
@@ -258,4 +346,8 @@ export interface StudioApi {
   onOpenPath(listener: (path: string) => void): () => void;
   /** Not in the contract: starts the engine host again after it stopped, from the window's retry button. */
   restartChecks(): Promise<void>;
+  /** Starts a batch of runs; its records arrive at `onBatchEvent`. */
+  startBatch(request: BatchRequest): Promise<Result<void, StudioError>>;
+  cancelBatch(batchId: string): Promise<void>;
+  onBatchEvent(listener: (event: BatchEvent) => void): () => void;
 }
