@@ -7,11 +7,13 @@ import { startBatchProcess } from "../experiment/client.js";
 import { CHANNELS, EVENTS } from "../bridge/channels.js";
 import { asLayout, writeLayout } from "../files/layout.js";
 import { recoveryFiles } from "../files/recovery.js";
+import { writeReport } from "../files/report.js";
 import { samePath } from "../files/paths.js";
 import { readDigest, saveCampaignFile } from "../files/save.js";
 import { settingsFiles } from "../files/settings.js";
 import { watchCampaignFile } from "../files/watch.js";
 import type {
+  BalanceReport,
   ActionParams,
   BatchRequest,
   CheckResult,
@@ -198,6 +200,27 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
   ipcMain.handle(CHANNELS.stopPlaytest, (event) => gate.stop(event.sender.id));
   ipcMain.handle(CHANNELS.startBatch, (event, request: unknown) => batches.start(event.sender.id, request as BatchRequest));
   ipcMain.handle(CHANNELS.cancelBatch, (event, batchId: unknown) => batches.cancel(event.sender.id, batchId as string));
+  ipcMain.handle(CHANNELS.exportReport, async (event, sent: unknown): Promise<Result<{ path: string } | null, StudioError>> => {
+    const report = sent as BalanceReport;
+    const played = batches.reportable(event.sender.id, report.request.batchId);
+    if (!played.ok) return played;
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const suggested = suggestedFileName(report.request.base).replace(/(\.campaign)?\.json$/, ".balance.json");
+    let path: string | null;
+    try {
+      path = window ? await chooseReportWithDialog(window, suggested) : null;
+    } catch (error) {
+      return { ok: false, error: { kind: "file", error: { kind: "io", path: suggested, code: error instanceof Error ? error.message : String(error) } } };
+    }
+    if (path === null) return { ok: true, value: null };
+    // A report never replaces a campaign a window has open (S24.5).
+    if (BrowserWindow.getAllWindows().some((open) => samePath(files.pathOf(open.webContents.id), path))) {
+      return { ok: false, error: { kind: "file", error: { kind: "io", path, code: "OPEN_CAMPAIGN" } } };
+    }
+    // The window's request names no included campaigns; the report holds the ones the batch played with.
+    const written = await writeReport(path, { ...report, request: { ...report.request, included: played.value } });
+    return written.ok ? { ok: true, value: { path } } : { ok: false, error: { kind: "file", error: written.error } };
+  });
   ipcMain.handle(CHANNELS.writeLayout, (event, layout: unknown): Promise<Result<void, StudioError>> => saveLayout(files.pathOf(event.sender.id), layout));
   ipcMain.handle(CHANNELS.writeRecovery, async (event, document: unknown, campaignPath: unknown): Promise<Result<void, StudioError>> => {
     // The recovery files check the document's shape.
@@ -292,6 +315,15 @@ async function chooseSaveWithDialog(window: BrowserWindow, suggestedName: string
     title: "Save campaign as",
     defaultPath: suggestedName,
     filters: [{ name: "Campaigns", extensions: ["json"] }],
+  });
+  return chosen.canceled || chosen.filePath === "" ? null : chosen.filePath;
+}
+
+async function chooseReportWithDialog(window: BrowserWindow, suggestedName: string): Promise<string | null> {
+  const chosen = await dialog.showSaveDialog(window, {
+    title: "Export balance report",
+    defaultPath: suggestedName,
+    filters: [{ name: "Balance reports", extensions: ["json"] }],
   });
   return chosen.canceled || chosen.filePath === "" ? null : chosen.filePath;
 }

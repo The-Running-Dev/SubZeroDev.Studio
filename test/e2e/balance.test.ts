@@ -1,12 +1,12 @@
 // The balancing view through the built application: S17.7 and S17.8. Needs a build: `npm test` builds
 // first.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
-import type { StudioApi } from "../../src/shared/contract.ts";
+import type { BalanceReport, BatchEvent, StudioApi } from "../../src/shared/contract.ts";
 import { simulationFixture } from "../fixtures.ts";
 import { readHollowMoon, writeFiles } from "../support.ts";
 
@@ -38,7 +38,102 @@ async function withSimulation(body: (window: Page, path: string, app: ElectronAp
 
 const batchState = (window: Page): Promise<string | undefined> => window.evaluate(() => document.getElementById("balance-status")?.dataset["state"]);
 
+/** Makes the save dialog answer `path`, or be cancelled when it is null. */
+const chooseToSave = (app: ElectronApplication, path: string | null): Promise<void> =>
+  app.evaluate(({ dialog }, chosen) => {
+    dialog.showSaveDialog = (() => Promise.resolve({ canceled: chosen === null, filePath: chosen ?? "" })) as typeof dialog.showSaveDialog;
+  }, path);
+
+const settled = (window: Page, state: string) =>
+  window.waitForFunction((wanted) => document.getElementById("balance-status")?.dataset["state"] === wanted, state, { timeout: 60_000 });
+
+const written = async (window: Page): Promise<string> => {
+  await window.waitForFunction(() => document.getElementById("balance-export-status")?.textContent !== "", undefined, { timeout: 30_000 });
+  return (await window.textContent("#balance-export-status")) ?? "";
+};
+
 describe("the balancing view", () => {
+  it("exports a report that runs again to the same records (S24.1, S24.2, S24.4, S24.5)", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window, path, app) => {
+      const folder = writeFiles({});
+      const report = join(folder, "out.balance.json");
+      expect(await window.isDisabled("#balance-export")).toBe(true);
+      await window.fill("#balance-seeds", "3");
+      await window.click("#balance-start");
+      await settled(window, "finished");
+      const bytes = readFileSync(path);
+
+      // Cancelled dialog: nothing written, and nothing said.
+      await chooseToSave(app, null);
+      await window.click("#balance-export");
+      expect(readdirSync(folder)).toEqual([]);
+
+      // A folder cannot be written over, and the batch stays.
+      await chooseToSave(app, folder);
+      await window.click("#balance-export");
+      expect(await written(window)).toContain(folder);
+      expect(await window.isEnabled("#balance-export")).toBe(true);
+
+      // Nor can the open campaign.
+      await chooseToSave(app, path);
+      await window.click("#balance-export");
+      await window.waitForFunction(() => document.getElementById("balance-export-status")?.textContent?.includes("cannot replace the open campaign"), undefined, { timeout: 30_000 });
+      expect(readFileSync(path)).toEqual(bytes);
+
+      // A target added after the run is in the report.
+      await window.click("#balance-target-add");
+      await window.fill("#balance-targets [aria-label=Minimum]", "1");
+      await chooseToSave(app, report);
+      await window.click("#balance-export");
+      await window.waitForFunction(() => document.getElementById("balance-export-status")?.textContent?.startsWith("Report written"), undefined, { timeout: 30_000 });
+      expect(readFileSync(path)).toEqual(bytes);
+      const saved = JSON.parse(readFileSync(report, "utf8")) as BalanceReport;
+      expect(saved.studioBalanceReport).toBe(1);
+      expect(saved.request.setup.targets).toEqual([{ metricId: expect.any(String), min: 1 }]);
+      expect(saved.outcome).toBe("finished");
+      expect(saved.records.map((record) => record.seed)).toEqual(["1", "2", "3"]);
+      expect(new Date(saved.exportedAt).toISOString()).toBe(saved.exportedAt);
+
+      // Running the report's request again gives its records, and the same campaign and engine.
+      const again = await window.evaluate(async (request) => {
+        const events: BatchEvent[] = [];
+        const studio = (globalThis as unknown as { studio: StudioApi }).studio;
+        await new Promise<void>((done, failed) => {
+          const stop = studio.onBatchEvent((event) => {
+            if (event.batchId !== "again") return;
+            events.push(event);
+            if (event.kind === "finished") done(stop());
+            if (event.kind === "failed") failed(new Error(event.error.kind));
+          });
+          void studio.startBatch({ ...request, batchId: "again" });
+        });
+        return events;
+      }, saved.request);
+      expect(again.flatMap((event) => (event.kind === "run" ? [event.record] : []))).toEqual(saved.records);
+      expect(again[0]).toMatchObject({ kind: "started", engineVersion: saved.engineVersion, baseDigest: saved.baseDigest });
+    });
+  });
+
+  it("exports a cancelled batch with the runs it has, and not a running one (S24.3, S24.2)", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window, _path, app) => {
+      const report = join(writeFiles({}), "cancelled.balance.json");
+      await window.fill("#balance-seeds", "1000");
+      await window.click("#balance-start");
+      await window.waitForSelector("#balance-runs tr:nth-child(2)", { timeout: 60_000 });
+      expect(await window.isDisabled("#balance-export")).toBe(true);
+      await window.click("#balance-cancel");
+      await settled(window, "idle");
+      await chooseToSave(app, report);
+      await window.click("#balance-export");
+      await written(window);
+      const saved = JSON.parse(readFileSync(report, "utf8")) as BalanceReport;
+      expect(saved.outcome).toBe("cancelled");
+      expect(saved.records.length).toBeGreaterThan(0);
+      expect(saved.records.length).toBeLessThan(1000);
+      expect(saved.request.setup.seeds).toHaveLength(1000);
+    });
+  });
+
   it("runs a batch, lists every run and changes nothing in the campaign (S17.7)", { timeout: 120_000 }, async () => {
     await withSimulation(async (window, path) => {
       const bytes = readFileSync(path);

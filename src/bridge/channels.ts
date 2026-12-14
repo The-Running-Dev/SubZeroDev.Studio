@@ -20,6 +20,7 @@ export const CHANNELS = {
   restartChecks: "studio:restart-checks",
   startBatch: "studio:start-batch",
   cancelBatch: "studio:cancel-batch",
+  exportReport: "studio:export-report",
 } as const;
 
 /** Messages the main process sends a window (`webContents.send`). */
