@@ -1,8 +1,8 @@
 # Design — SubZeroDev.Studio
 
 Studio is a desktop app that lets an author open, edit, check, play and save a Game Engine campaign
-without seeing its JSON. This document designs the first of the brief's three tools, the visual
-editor. It also fixes the seams that the balancing tools and the AI assistant will build on.
+without seeing its JSON. This document designs two of the brief's three tools: the visual editor
+and the balancing tools. It also fixes the seams that the AI assistant will build on.
 
 ## Premises
 
@@ -30,6 +30,19 @@ Agreed on 2026-12-12, before any approach was chosen:
    what stands on it at the start). Guests and staff move during ticks; the player never moves.
    Studio edits it as it is and asks the engine for no change.
 
+Agreed on 2026-12-14 for the balancing tools:
+
+8. Balancing works for any game, not only the ones known today, but it is written per campaign
+   kind. Games own their strategies and their verdicts on balance.
+9. The engine is the only authority on what happens in a run. The numbers Studio shows are
+   measurements of runs, not validity findings and not a judgement that a game is balanced.
+10. Balancing only proposes. A change reaches the campaign when the author accepts it, as one
+    undoable edit.
+11. All three kinds are designed now and built in the order simulation, world-graph,
+    story-graph.
+12. Runs are reproducible and bounded. Failed and cut-off runs are reported.
+13. The first balancing release needs all three kinds.
+
 ## Approach
 
 **A desktop app built on Electron.** The author installs Studio and starts it like any other
@@ -38,6 +51,11 @@ process, the engine host, runs the engine package. Each window shows the editor 
 
 The user chose the desktop app over a local web app started with `npx` and over a VS Code
 extension. Electron was then chosen over Tauri; see *Alternatives considered*.
+
+**Balancing is a bounded experiment runner.** The author picks a policy (who chooses the moves),
+a list of seeds and a step limit, and Studio plays one run per seed with the engine. It can play
+the same seeds again with one number changed and show the two side by side. The author accepts
+the change or discards it.
 
 ## Data model
 
@@ -123,6 +141,54 @@ dirty window, written at most every 30 seconds. It is deleted on save, and on cl
 **Settings** (*persisted*: user-data folder). Recent files and window bounds. Nothing in them is
 needed to open a campaign.
 
+**Experiment setup.** Per window, never persisted:
+- the policy: *seeded random*, which picks among the moves the engine offers, or a *script*;
+- the seeds, an ordered list (20 by default, at most 1000);
+- the step limit per run (500 by default, at most 10000), where a step is one move or one host
+  result;
+- the targets the author sets on metrics;
+- for story-graph, the values to report for each host result the story can wait on.
+
+**Script.** The moves and host results of one interactive playtest, in order. The author records it
+by playing. It is kept in memory with the setup.
+
+**Candidate.** One proposed number change: an `Edit` with one `replace` of a number by a number,
+and the revision it was made against. The candidate document is that edit applied to a copy; the
+open campaign does not change.
+
+**Batch.** One per window at most. It holds an id, the base revision, a snapshot of the document
+and its included campaigns, their digests, the engine version, the setup, the candidate if there
+is one, and the run records. It has two *arms*, base and candidate, over the same seeds, or only
+the base arm. Its state is running, finished, cancelled or failed. It is *stale* while the current
+revision is not its base revision; that is derived.
+
+**Run record.** Arm, seed, status, the moves submitted, the engine's refusals, and the metric
+values. The status is one of:
+
+| Status | Meaning |
+|---|---|
+| `completed` | The game ended |
+| `cut-off` | The step limit was reached, or a script ran out before the game ended |
+| `stuck` | The game had not ended and the policy had no move the engine accepted |
+| `diverged` | The engine refused a script's move |
+| `blocked` | The game waited on a host result the setup does not supply |
+| `failed` | The engine threw, or the run made no progress within its time budget |
+
+**Metric.** A named value read from what the engine shows the player, with a unit. Each kind has a
+fixed list: every kind has the steps taken and, where the kind names one, the ending; simulation
+adds weeks elapsed, cash and goals met; world-graph adds ticks, cash, total revenue and total
+expenses; story-graph adds the numeric variables the player can see. A value the engine does not
+show for a run is *unavailable*, never zero. Summaries (count, minimum, median, maximum, and for
+a comparison the per-seed difference) are derived.
+
+**Target.** A range on a numeric metric, or a wanted ending. Each target shows how many runs met
+it, missed it and had no value, out of all runs of the arm.
+
+**Report** (*persisted* only when the author exports one). One file with everything needed to
+repeat a batch and everything it produced: the document and included campaigns, the engine
+version, the setup, any script and candidate, and the run records. Studio does not read it back.
+Nothing else about balancing is saved, and nothing is added to the campaign file.
+
 ## Module boundaries
 
 | Module | Runs in | Owns | Depends on | Exposes |
@@ -131,20 +197,27 @@ needed to open a campaign.
 | `ui` | each window | Views: graph canvas, map editor, forms, findings panel, playtest pane, menus' window side | `document`, `bridge` types | nothing; it is the top |
 | `bridge` | preload and main | The only channel between a window and the main process: typed requests, replies and events | nothing | `StudioApi` (window side), the channel definitions (main side) |
 | `files` | main | Reading and writing campaign, layout, recovery and settings files; watching the open file | Node's file system | `openCampaignFile`, `saveCampaignFile`, `findIncludedCampaigns`, layout, recovery and settings functions |
-| `engine-host` | its own background process | Running checks and playtests | the engine package, the JSON Schema validator, the vendored campaign schema | `check`, `startPlaytest`, `playtestAct`, `playtestReport`, `stopPlaytest` |
+| `engine-host` | its own background process | Running checks and playtests | the engine package, the JSON Schema validator, the vendored campaign schema | `check`, `startPlaytest`, `playtestAct`, `playtestReport`, `stopPlaytest`, `playtestScript` |
+| `experiment` | a background process per batch | Running batches: policies, per-kind adapters, metrics | the engine package | `runBatch` |
 | `shell` | main | App lifecycle, windows, native menus and dialogs, one instance per machine, updates, routing `bridge` calls | `files`, `engine-host` (it starts the process), `bridge` | nothing; it is the top on the main side |
 
 Dependency direction: `ui → document`, `ui → bridge`; `shell → files`, `shell → engine-host`,
-`shell → bridge`; `document`, `files` and `engine-host` depend on no other Studio module. There
-are no cycles. `document` has no Electron, browser or Node dependency, so it is tested on its
+`shell → experiment`, `shell → bridge`; `document`, `files`, `engine-host` and `experiment`
+depend on no other Studio module. There are no cycles. `document` has no Electron, browser or Node dependency, so it is tested on its
 own, and the balancing tools and the AI assistant can reuse it.
 
 Windows get no Node access. Each window runs with context isolation and without Node
 integration, and it reaches the main process only through `StudioApi`.
 
-The two later tools plug in at the same seams. Each one reads the open campaign from `document`
-and asks `engine-host` for checks or runs. Any change it proposes is an `Edit`, so it is undoable
-and checked like the author's own.
+The balancing tools and the AI assistant plug in at the same seams. Each reads the open campaign
+from `document` and asks a background process for checks or runs. Any change it proposes is an
+`Edit`, so it is undoable and checked like the author's own.
+
+A **kind adapter** inside `experiment` is the only per-kind balancing code. It turns the engine's
+offered actions and the player's view into the moves a policy can choose, and reads the metrics.
+It decides nothing about whether a move is legal: the engine accepts or refuses it. An action
+whose parameters the view gives no way to fill is left out and listed in the results as not
+exercised.
 
 ## Control flow
 
@@ -226,6 +299,37 @@ no errors.
 3. An edit marks the playtest stale. Restarting it begins a new playtest from the current
    revision.
 
+**Running a batch.** The author opens the balancing view, fills in the setup, optionally
+proposes one number change, and starts. This needs the current revision's findings to hold no
+errors.
+1. `ui` snapshots the document and its revision; for a candidate it applies the edit to a copy
+   with `document`.
+2. `shell` finds the included campaigns. A candidate is first checked by `engine-host`; if it has
+   errors, the batch does not start and its findings are shown.
+3. `shell` starts an `experiment` process and sends it the batch. It plays runs one at a time,
+   seed by seed, base then candidate, and sends each run record as it finishes.
+4. For each run it builds the campaign, starts a new anonymous session with the run's seed, and
+   repeats: stop if the game ended or the step limit is reached; report a host result if one is
+   pending, or stop as `blocked`; otherwise let the policy choose a move and submit it.
+   - Seeded random draws a verb among the available actions, then each parameter, from its own
+     generator seeded by the run seed and step number. A refused move is recorded, removed from
+     this step's choices and drawn again; when none is left the run is `stuck`.
+   - A script submits its next entry. A refusal ends the run as `diverged`; it is never skipped.
+5. The view shows the runs as they arrive, then the summaries, targets and, with a candidate, the
+   base and candidate side by side.
+
+The same snapshot, setup, script and seeds give the same run records, except a run that ran out
+of time. The same seed is a controlled pairing, not a promise that both arms draw the same random
+events once their content differs.
+
+**Accepting a change.** The author accepts the candidate. This is allowed only while the batch is
+not stale. `document` applies the candidate's edit as one edit; it is checked like any other and
+undo reverses it. Discard drops the candidate.
+
+**Exporting a report.** The author chooses a file; `files` writes the report as it writes a
+campaign, through a temporary file and a rename. A cancelled or failed batch exports the runs it
+has and says so.
+
 **Creating a campaign.** "New story-graph campaign" makes a minimal document that passes every
 check: one start node, one ending, a catalog entry and their strings. The author fills it in
 through forms. The file is written at the first save.
@@ -256,6 +360,7 @@ campaign of each kind for the "open, edit, save, play" criterion.
   - macOS: automatic install needs a signed app, so Studio shows that a newer version exists and
     links to its release; the author downloads and replaces the app by hand.
   - An open session is never interrupted.
+- **Balancing** ships inside the same application. It adds no download, service or install step.
 - **Engine and schema versions:** each Studio release pins one version of
   `@the-running-dev/game-engine` and vendors the matching ServiceContract campaign schema. A
   build check fails when the schema's `$comment` names a different engine version from the one
@@ -283,6 +388,13 @@ campaign of each kind for the "open, edit, save, play" criterion.
 | Playtest | An action throws | Exception | Playtest ends | The error and the action that caused it | Nothing |
 | App | Studio crashes or is killed | Recovery copy on next start | Offers to restore | "Restore unsaved changes to <file>?" | Recovery copy until restored or discarded |
 | Update | Check or download fails | electron-updater error | Retried at the next start | Nothing, apart from a log line | Current version keeps working |
+| Batch | The candidate has errors | Check before starting | No batch | The findings | Nothing |
+| Batch | The engine throws in one run | Exception in `experiment` | That run is `failed`; the batch goes on | The message on that run | Other runs unaffected |
+| Batch | A run stops making progress | No message within 30 s | The process is killed; that run is `failed`; a new process takes the remaining runs | The run, marked timed out | Finished runs kept |
+| Batch | The `experiment` process dies otherwise | Process exit | The batch is `failed`; no automatic restart | What finished, and a message | Finished runs kept |
+| Batch | Every run is `blocked` or `stuck` | Run statuses | Nothing special | The counts and which host result or action was missing | Nothing |
+| Batch | The author cancels | Cancel command | The process is killed; the batch is `cancelled` | Finished runs, marked incomplete | No candidate applied |
+| Report | Write fails | Write or rename error | Temporary file removed | The OS error | Batch still in memory |
 
 There is no partial save: the rename either happens or it does not. No retry runs without the
 author asking, except the single automatic restart of `engine-host`.
@@ -303,6 +415,11 @@ author asking, except the single automatic restart of `engine-host`.
 - **Another program editing the same file** is not prevented. The digest compare before every
   save and the file watcher detect it; the author decides.
 - **Playtests read one fixed revision.** Edits never reach a running playtest.
+- **A batch reads one snapshot.** Editing, checking and playtesting continue while it runs,
+  because it has its own process. Each window runs one batch at a time, its runs in order.
+- **Late run records** carry their batch id; a window drops those of a batch it no longer holds.
+  Replacing the open campaign or closing the window cancels and discards its batch.
+- **Sessions are never shared** between runs, or between a batch and the interactive playtest.
 
 ## Alternatives considered
 
@@ -360,6 +477,24 @@ author asking, except the single automatic restart of `engine-host`.
 11. **Deriving edges when a map turns explicit.** Chosen: an explicit map starts with no edges.
     - Rejected: generating an edge for each orthogonal step. Its cost would be Studio's guess at
       the engine's movement rule, which premise 3 forbids.
+12. **What balancing is** (2026-12-14). Chosen: a bounded experiment runner with a seeded random
+    policy and recorded scripts.
+    - Rejected: a reusable policy platform with several policies, parameter sweeps, queues and
+      saved history. Much larger contracts and UI before anything needs them.
+    - Rejected: replaying recorded playtests only. Cheapest, but no automated exploration.
+13. **Where batches run.** Chosen: their own process, one per batch.
+    - Rejected: in `engine-host`. A long batch would hold up checks and the playtest, and
+      stopping it would need cooperation from inside a run.
+    - Rejected: several processes in parallel. Faster, but ordering and resource limits to design
+      before any measurement says they are needed.
+14. **Where policies live.** Chosen: in Studio, through the engine's public session and view API.
+    - Rejected: a batch API in the engine. It would not say who chooses the moves, which is the
+      missing part.
+    - Rejected: campaign-supplied strategy code. Studio would run a game's code, and no
+      published campaign carries any.
+15. **Keeping results.** Chosen: in memory, with an export on request.
+    - Rejected: saved history beside the campaign. It needs a format to keep reading for years.
+    - Rejected: nothing to export. A result could not be kept or shown to anyone.
 
 ## Open questions
 
@@ -371,5 +506,10 @@ Nothing else is open. The four left open when this design merged were answered o
 campaigns found in the same folder (*Control flow*), and a conversion script per campaign
 repository.
 
-The AI assistant's provider and the balancing tools' criteria stay open in the decision log; they
-belong to those tools' own designs, not this one.
+**Balancing, not yet verified.** Whether engine 0.19.0's public projections give a policy enough
+to fill each kind's action parameters, and show each metric named above, has not been run. The
+first balancing slice of each kind proves it. Where it does not, the gap is reported and decided
+(an engine change or a smaller scope); Studio does not read internal state or restate engine
+rules to close it. The seed, step and time limits are provisional until those runs are timed.
+
+The AI assistant's provider stays open in the decision log; it belongs to that tool's own design.
