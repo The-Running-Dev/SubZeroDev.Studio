@@ -411,7 +411,8 @@ interface RunRecord {
 interface MetricInfo { readonly id: string; readonly label: string; readonly unit: string | null }
 
 type BatchEvent =
-  | { readonly kind: "started"; readonly batchId: string; readonly metrics: readonly MetricInfo[]; readonly notExercised: readonly string[] }
+  | { readonly kind: "started"; readonly batchId: string; readonly engineVersion: string; readonly baseDigest: string;
+      readonly metrics: readonly MetricInfo[]; readonly notExercised: readonly string[] }
   | { readonly kind: "run"; readonly batchId: string; readonly record: RunRecord }
   | { readonly kind: "finished"; readonly batchId: string }
   | { readonly kind: "cancelled"; readonly batchId: string }
