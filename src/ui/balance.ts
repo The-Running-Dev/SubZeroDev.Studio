@@ -158,7 +158,7 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
       host.hidden = next?.document.campaign.kindId !== "story-graph";
       if (next !== null && !host.hidden) {
         const waits = hostWaits(next.document);
-        hostHint.textContent = waits.length > 0 ? `Waits in this story: ${waits.join("; ")}` : "This story waits on no result.";
+        hostHint.textContent = waits.length > 0 ? `Waits in this story: ${waits.join("; ")}` : "No scene in this campaign waits on a result.";
       }
     },
     reset() {

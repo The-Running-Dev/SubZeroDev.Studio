@@ -17,15 +17,16 @@ export async function runBatch(request: BatchRequest, emit: (event: BatchEvent) 
     const kind = base.campaign.kindId;
     const adapter = ADAPTERS[kind];
     if (!adapter) throw new Error(`Studio cannot balance a ${kind} campaign yet.`);
-    // A campaign that does not build fails the batch, not each of its runs. A first session shows
-    // which metrics the campaign has.
-    const probe = await build(base, included).client.createSession({ campaignId: base.campaign.id, seed: setup.seeds[0] as string });
+    // A campaign that does not build fails the batch, not each of its runs.
+    const first = await firstScene(base, included, setup.seeds);
+    // An included campaign's variables keep its own label keys.
+    const strings = Object.assign({}, ...included.map((campaign) => campaign.strings), base.strings) as Record<string, string>;
     emit({
       kind: "started",
       batchId,
       engineVersion: ENGINE_VERSION,
       baseDigest: await digestPortableCampaign(base),
-      metrics: adapter.metrics(probe.value.scene, base.strings),
+      metrics: adapter.metrics(first, strings),
       notExercised: adapter.notExercised,
     });
     for (const seed of setup.seeds.slice(skip)) {
@@ -35,6 +36,23 @@ export async function runBatch(request: BatchRequest, emit: (event: BatchEvent) 
   } catch (error) {
     emit({ kind: "failed", batchId, error: { kind: "engine-failed", message: message(error) } });
   }
+}
+
+/**
+ * The first scene of the first seed that starts, which shows the metrics the campaign has. A seed the
+ * engine throws on is that run's failure, not the batch's.
+ */
+async function firstScene(base: PortableCampaign, included: readonly PortableCampaign[], seeds: readonly string[]) {
+  const playtest = build(base, included);
+  let thrown: unknown;
+  for (const seed of seeds) {
+    try {
+      return (await playtest.client.createSession({ campaignId: base.campaign.id, seed })).value.scene;
+    } catch (error) {
+      thrown = error;
+    }
+  }
+  throw thrown;
 }
 
 function build(document: PortableCampaign, included: readonly PortableCampaign[]) {
