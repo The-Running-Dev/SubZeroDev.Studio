@@ -444,14 +444,22 @@ interface StudioApi {
   playtestReport(report: ResultReport): Promise<Result<PlaytestView, StudioError>>;
   stopPlaytest(): Promise<void>;
   writeLayout(layout: Layout): Promise<Result<void, StudioError>>;
-  writeRecovery(document: PortableCampaign): Promise<Result<void, StudioError>>;
+  writeRecovery(document: PortableCampaign, campaignPath: string | null): Promise<Result<void, StudioError>>;
+  nextRecovery(answer?: RecoveryAnswer): Promise<Result<RecoveryEntry | null, StudioError>>; // null: none left to offer
   onExternalChange(listener: (dirtyOnDisk: true) => void): () => void;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+  onOpenPath(listener: (path: string) => void): () => void; // File > Open Recent, or a launch that named a file
+  restartChecks(): Promise<void>;        // starts the engine host again after it stopped
   playtestScript(): Promise<Result<Script, StudioError>>;
   startBatch(request: BatchRequest): Promise<Result<void, StudioError>>;
   cancelBatch(batchId: string): Promise<void>;
   onBatchEvent(listener: (event: BatchEvent) => void): () => void;
   exportReport(report: BalanceReport): Promise<Result<{ readonly path: string } | null, StudioError>>; // null: dialog cancelled
+}
+
+interface RecoveryAnswer {
+  readonly key: string;
+  readonly restore: boolean;
 }
 
 interface OpenedCampaign {
