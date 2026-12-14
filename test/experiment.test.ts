@@ -6,6 +6,7 @@ import { runBatch } from "../src/experiment/runner.ts";
 import { simulationAdapter } from "../src/experiment/simulation.ts";
 import type { BatchEvent, BatchRequest, PortableCampaign, RunRecord } from "../src/shared/contract.ts";
 import { simulationFixture } from "./fixtures.ts";
+import { readHollowMoon } from "./support.ts";
 
 const SEEDS = Array.from({ length: 20 }, (_, index) => String(index + 1));
 
@@ -89,5 +90,67 @@ describe("a batch of a simulation", () => {
     broken.campaign.kindId = "no-such-kind";
     const { events } = await play(request(broken as unknown as PortableCampaign, ["1"]));
     expect(events.map((event) => event.kind)).toEqual(["failed"]);
+  });
+});
+
+describe("a batch of a story", () => {
+  const campaign = readHollowMoon() as unknown as PortableCampaign;
+  const content = campaign.campaign.content as unknown as {
+    variables: Record<string, { initial: string | number | boolean }>;
+    nodes: Record<string, { awaits?: { result: string; values: Record<string, unknown> } }>;
+  };
+  // An import that changes nothing, and every fight won with the same health left.
+  const hostResults = {
+    import: Object.fromEntries(Object.keys(content.nodes["start"]!.awaits!.values).map((name) => [name, content.variables[name]!.initial])),
+    wave: { hp: 60 },
+  };
+  const supplied = (seeds = SEEDS, stepLimit = 200): BatchRequest => {
+    const batch = request(campaign, seeds, stepLimit);
+    return { ...batch, setup: { ...batch.setup, hostResults } };
+  };
+
+  it("blocks a run at a wait the setup gives no values for, naming it (S19.1)", async () => {
+    const { records } = await play(request(campaign, SEEDS.slice(0, 3)));
+    expect(records.map((record) => [record.status, record.reason])).toEqual(Array(3).fill(["blocked", "host-result import"]));
+  });
+
+  it("reports exactly the supplied values and goes on (S19.2)", async () => {
+    const { records } = await play(supplied());
+    const reports = records.flatMap((record) => record.steps.flatMap((step) => (step.kind === "result" ? [step.report] : [])));
+    expect(new Set(reports.map((report) => report.resultId))).toEqual(new Set(["import", "wave"]));
+    for (const report of reports) expect(report.values).toEqual(hostResults[report.resultId as keyof typeof hostResults]);
+  });
+
+  it("names the ending of every completed run, with none blocked or failed (S19.3)", async () => {
+    const { records } = await play(supplied(SEEDS, 2000));
+    expect(records.map((record) => record.seed)).toEqual(SEEDS);
+    for (const record of records) {
+      expect(["completed", "cut-off"], `${record.seed}: ${record.reason}`).toContain(record.status);
+      if (record.status === "completed") expect(record.ending).toEqual(expect.any(String));
+    }
+    expect(records.filter((record) => record.status === "completed").length).toBeGreaterThan(0);
+  }, 300_000);
+
+  it("carries the steps and the numbers the player can see, and replays (S19.4, S19.5)", async () => {
+    const batch = supplied(SEEDS.slice(0, 3), 100);
+    const { events, records } = await play(batch);
+    const started = events[0];
+    if (started?.kind !== "started") throw new Error("The batch did not start.");
+    expect(started.metrics.map((metric) => metric.id)).toEqual(expect.arrayContaining(["steps", "var:hp", "var:gold", "var:level"]));
+    expect((await play(batch)).records).toEqual(records);
+    for (const record of records) {
+      const playtest = createPlaytest([fromPortable(campaign).built]).value!;
+      const { sessionId } = (await playtest.client.createSession({ campaignId: campaign.campaign.id, seed: record.seed })).value;
+      for (const step of record.steps) {
+        const result =
+          step.kind === "action"
+            ? (await playtest.client.submitAction(sessionId, step.actionId, step.params)).value
+            : await playtest.sessions.reportResult(sessionId, step.report);
+        expect(result.errors).toEqual([]);
+      }
+      const view = (await playtest.client.getScene(sessionId)).value.view.kindView as { stats: { var: string; value: unknown }[] };
+      const numbers = view.stats.filter((stat) => typeof stat.value === "number").map((stat) => [`var:${stat.var}`, stat.value]);
+      expect(record.metrics).toEqual({ steps: record.steps.length, ...Object.fromEntries(numbers) });
+    }
   });
 });

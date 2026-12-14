@@ -10,7 +10,8 @@ export interface Move {
 }
 
 export interface KindAdapter {
-  readonly metrics: readonly MetricInfo[];
+  /** Every metric a run of this campaign can have, given its first scene and its strings. */
+  metrics(first: Scene, strings: Readonly<Record<string, string>>): readonly MetricInfo[];
   /** What the view gives no way to fill the parameters of, so no run ever submits it. */
   readonly notExercised: readonly string[];
   /** Every move the scene's offered actions and view can fill. */

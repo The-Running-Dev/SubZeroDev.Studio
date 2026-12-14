@@ -1,3 +1,4 @@
+import { hostWaits, parseHostResults } from "../src/ui/balance.ts";
 import { describe, expect, it } from "vitest";
 import type { PortableCampaign } from "@the-running-dev/game-engine";
 import { applyEdit, openCampaign, setText } from "../src/document/index.ts";
@@ -104,5 +105,19 @@ describe("the playtest pane's rules", () => {
     expect(describePlaytestError({ kind: "not-valid", findings: [error] })).toBe("The campaign has errors, so it cannot be played. Fix them and start again.");
     const lost: Finding = { stage: "internal", severity: "error", code: null, message: "The engine host is not running.", location: null };
     expect(describePlaytestError({ kind: "not-valid", findings: [lost] })).toBe("The check could not finish, so the campaign cannot be played: The engine host is not running.");
+  });
+});
+
+describe("the balancing setup's host results", () => {
+  it("lists each result a story waits on once, with its value names", () => {
+    const wait = { result: "wave", values: { hp: {} } };
+    const document = { campaign: { content: { nodes: { a: { awaits: wait }, b: { awaits: wait }, c: {} } } } };
+    expect(hostWaits(document as unknown as PortableCampaign)).toEqual(["wave (hp)"]);
+  });
+
+  it("reads an object of values for each result id, and nothing else", () => {
+    expect(parseHostResults("  ")).toEqual({});
+    expect(parseHostResults('{"wave":{"hp":60}}')).toEqual({ wave: { hp: 60 } });
+    for (const text of ["{", "[]", "5", '{"wave":5}', '{"wave":null}']) expect(parseHostResults(text)).toBeNull();
   });
 });

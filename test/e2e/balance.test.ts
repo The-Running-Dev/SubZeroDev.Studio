@@ -8,16 +8,16 @@ import { describe, expect, it } from "vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import type { StudioApi } from "../../src/shared/contract.ts";
 import { simulationFixture } from "../fixtures.ts";
-import { writeFiles } from "../support.ts";
+import { readHollowMoon, writeFiles } from "../support.ts";
 
 const electron = createRequire(import.meta.url)("electron") as string;
 // No trailing separator: on Windows one would escape the quote that ends the argument.
 const root = dirname(fileURLToPath(new URL("../../package.json", import.meta.url)));
 
-async function withSimulation(body: (window: Page, path: string, app: ElectronApplication) => Promise<void>): Promise<void> {
+async function withSimulation(body: (window: Page, path: string, app: ElectronApplication) => Promise<void>, campaign: unknown = simulationFixture()): Promise<void> {
   const env: Record<string, string> = { ...(process.env as Record<string, string>) };
   delete env["ELECTRON_RUN_AS_NODE"];
-  const path = join(writeFiles({ "sim.campaign.json": JSON.stringify(simulationFixture(), null, 2) }), "sim.campaign.json");
+  const path = join(writeFiles({ "sim.campaign.json": JSON.stringify(campaign, null, 2) }), "sim.campaign.json");
   const app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${writeFiles({})}`], env, timeout: 60_000 });
   try {
     await app.evaluate(({ dialog }, opened) => {
@@ -65,7 +65,8 @@ describe("the balancing view", () => {
       await window.waitForSelector("#balance-runs tr:nth-child(2)", { timeout: 60_000 });
       await window.click("#new");
       await window.click("#new-story-create");
-      await window.waitForSelector("#balance", { state: "hidden" });
+      // A story is balanced too, so the view stays and starts empty.
+      await window.waitForFunction(() => document.getElementById("balance-status")?.dataset["state"] === "idle" && document.querySelectorAll("#balance-runs tr").length === 0);
 
       const next = await window.evaluate(async (campaign) => {
         const studio = (globalThis as unknown as { studio: StudioApi }).studio;
@@ -80,6 +81,27 @@ describe("the balancing view", () => {
       }, simulationFixture());
       expect(next).toEqual({ ok: true, value: undefined });
     });
+  });
+
+  it("asks for a story's host results and sends what the author types (S19.2)", { timeout: 120_000 }, async () => {
+    await withSimulation(async (window) => {
+      const firstRun = async (): Promise<string[]> => {
+        await window.click("#balance-start");
+        await window.waitForFunction(() => ["finished", "failed"].includes(document.getElementById("balance-status")?.dataset["state"] ?? ""), undefined, { timeout: 60_000 });
+        return window.$$eval("#balance-runs tr:nth-child(2) td", (cells) => cells.map((cell) => cell.textContent ?? ""));
+      };
+      expect(await window.textContent("#balance-host-waits")).toContain("wave (hp)");
+      await window.fill("#balance-seeds", "1");
+      await window.fill("#balance-limit", "5");
+      expect((await firstRun()).slice(0, 3)).toEqual(["1", "blocked", "host-result import"]);
+
+      await window.fill("#balance-host-results", "not JSON");
+      await window.click("#balance-start");
+      expect(await window.textContent("#balance-status")).toContain("must be a JSON object");
+
+      await window.fill("#balance-host-results", JSON.stringify({ import: {} }));
+      expect((await firstRun())[2]).toBe("host-result import refused: invalid_result");
+    }, readHollowMoon());
   });
 
   it("refuses a seed count that is not a whole number", { timeout: 120_000 }, async () => {

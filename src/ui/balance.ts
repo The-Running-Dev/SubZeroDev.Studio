@@ -1,9 +1,37 @@
 // The balancing view: the author sets how many seeds and how long a run may be, starts a batch and
 // sees every run as it arrives. It only reads the campaign: a batch changes nothing in it.
-import type { BatchEvent, MetricInfo, OpenCampaign, RunRecord, StudioApi } from "../shared/contract.js";
+import type { ActionParams, BatchEvent, MetricInfo, OpenCampaign, PortableCampaign, RunRecord, StudioApi } from "../shared/contract.js";
 
 /** Kinds with a kind adapter; each balancing slice adds its own. */
-const BALANCED_KINDS = new Set(["simulation"]);
+const BALANCED_KINDS = new Set(["simulation", "story-graph"]);
+
+/** Each result the campaign's scenes wait on, with the names of the values it declares. */
+export function hostWaits(document: PortableCampaign): string[] {
+  const nodes = (document.campaign.content as { nodes?: Record<string, { awaits?: { result: string; values: object } }> }).nodes;
+  const waits = new Map<string, Set<string>>();
+  for (const { awaits } of Object.values(nodes ?? {})) {
+    if (!awaits) continue;
+    const names = waits.get(awaits.result) ?? new Set();
+    for (const name of Object.keys(awaits.values)) names.add(name);
+    waits.set(awaits.result, names);
+  }
+  return [...waits].map(([result, names]) => `${result} (${[...names].join(", ")})`);
+}
+
+/**
+ * The setup's host results from what the author typed: an object of values for each result id, or
+ * none when the field is empty. `null` when the text is not that. The engine judges the values.
+ */
+export function parseHostResults(text: string): Record<string, ActionParams> | null {
+  if (text.trim() === "") return {};
+  const isObject = (value: unknown): value is object => typeof value === "object" && value !== null && !Array.isArray(value);
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isObject(parsed) && Object.values(parsed).every(isObject) ? (parsed as Record<string, ActionParams>) : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface BalanceView {
   /** Shows the view for a campaign it can balance. `runnable` is whether this revision may be played. */
@@ -22,6 +50,10 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
   const status = element<HTMLParagraphElement>("balance-status");
   const skipped = element<HTMLParagraphElement>("balance-not-exercised");
   const table = element<HTMLTableElement>("balance-runs");
+
+  const host = element<HTMLLabelElement>("balance-host");
+  const hostText = element<HTMLTextAreaElement>("balance-host-results");
+  const hostHint = element<HTMLSpanElement>("balance-host-waits");
 
   let campaign: OpenCampaign | null = null;
   let runnable = false;
@@ -78,6 +110,11 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (campaign === null || running || !runnable) return;
+    const hostResults = host.hidden ? {} : parseHostResults(hostText.value);
+    if (hostResults === null) {
+      show("failed", "Host results must be a JSON object holding an object of values for each result id.");
+      return;
+    }
     const id = crypto.randomUUID();
     batchId = id;
     runs = 0;
@@ -99,7 +136,7 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
           seeds: Array.from({ length: total }, (_, index) => String(index + 1)),
           stepLimit: Number(limit.value),
           targets: [],
-          hostResults: {},
+          hostResults,
         },
       })
       .then(
@@ -118,12 +155,18 @@ export function createBalanceView(studio: Pick<StudioApi, "startBatch" | "cancel
       runnable = mayRun;
       section.hidden = next === null || !BALANCED_KINDS.has(next.document.campaign.kindId);
       start.disabled = running || !runnable;
+      host.hidden = next?.document.campaign.kindId !== "story-graph";
+      if (next !== null && !host.hidden) {
+        const waits = hostWaits(next.document);
+        hostHint.textContent = waits.length > 0 ? `Waits in this story: ${waits.join("; ")}` : "No scene in this campaign waits on a result.";
+      }
     },
     reset() {
       // The batch is of the campaign that is going.
       if (running && batchId !== null) void studio.cancelBatch(batchId);
       batchId = null;
       clear();
+      hostText.value = "";
       show("idle", "");
     },
   };

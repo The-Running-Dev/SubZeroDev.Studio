@@ -2,12 +2,13 @@
 // and lets the policy play it; the engine accepts or refuses every move (invariants 23, 24).
 import { digestPortableCampaign, ENGINE_VERSION, fromPortable } from "@the-running-dev/game-engine";
 import { createPlaytest } from "@the-running-dev/game-engine/authoring";
-import type { BatchEvent, BatchRequest, PortableCampaign, RunRecord, RunStatus, ScriptStep } from "../shared/contract.js";
+import type { BatchEvent, BatchRequest, ExperimentSetup, PortableCampaign, RunRecord, RunStatus, ScriptStep } from "../shared/contract.js";
 import type { KindAdapter, Move } from "./adapter.js";
 import { drawer, drawMove } from "./random.js";
 import { simulationAdapter } from "./simulation.js";
+import { storyAdapter } from "./story.js";
 
-const ADAPTERS: Readonly<Record<string, KindAdapter>> = { simulation: simulationAdapter };
+const ADAPTERS: Readonly<Record<string, KindAdapter>> = { simulation: simulationAdapter, "story-graph": storyAdapter };
 
 /** Plays every run of the batch, seed by seed, and emits each record as it finishes. Never throws. */
 export async function runBatch(request: BatchRequest, emit: (event: BatchEvent) => void, skip = 0): Promise<void> {
@@ -16,23 +17,42 @@ export async function runBatch(request: BatchRequest, emit: (event: BatchEvent) 
     const kind = base.campaign.kindId;
     const adapter = ADAPTERS[kind];
     if (!adapter) throw new Error(`Studio cannot balance a ${kind} campaign yet.`);
+    // A campaign that does not build fails the batch, not each of its runs.
+    const first = await firstScene(base, included, setup.seeds);
+    // An included campaign's variables keep its own label keys.
+    const strings = Object.assign({}, ...included.map((campaign) => campaign.strings), base.strings) as Record<string, string>;
     emit({
       kind: "started",
       batchId,
       engineVersion: ENGINE_VERSION,
       baseDigest: await digestPortableCampaign(base),
-      metrics: adapter.metrics,
+      metrics: adapter.metrics(first, strings),
       notExercised: adapter.notExercised,
     });
-    // A campaign that does not build fails the batch, not each of its runs.
-    build(base, included);
     for (const seed of setup.seeds.slice(skip)) {
-      emit({ kind: "run", batchId, record: await run(adapter, base, included, seed, setup.stepLimit) });
+      emit({ kind: "run", batchId, record: await run(adapter, base, included, seed, setup) });
     }
     emit({ kind: "finished", batchId });
   } catch (error) {
     emit({ kind: "failed", batchId, error: { kind: "engine-failed", message: message(error) } });
   }
+}
+
+/**
+ * The first scene of the first seed that starts, which shows the metrics the campaign has. A seed the
+ * engine throws on is that run's failure, not the batch's.
+ */
+async function firstScene(base: PortableCampaign, included: readonly PortableCampaign[], seeds: readonly string[]) {
+  const playtest = build(base, included);
+  let thrown: unknown;
+  for (const seed of seeds) {
+    try {
+      return (await playtest.client.createSession({ campaignId: base.campaign.id, seed })).value.scene;
+    } catch (error) {
+      thrown = error;
+    }
+  }
+  throw thrown;
 }
 
 function build(document: PortableCampaign, included: readonly PortableCampaign[]) {
@@ -46,7 +66,7 @@ async function run(
   document: PortableCampaign,
   included: readonly PortableCampaign[],
   seed: string,
-  stepLimit: number,
+  { stepLimit, hostResults }: ExperimentSetup,
 ): Promise<RunRecord> {
   const steps: ScriptStep[] = [];
   const refusals: { step: number; actionId: string; code: string }[] = [];
@@ -72,9 +92,24 @@ async function run(
     while (scene.status === "active") {
       if (steps.length >= stepLimit) return record("cut-off", "step-limit");
       const pending = await playtest.sessions.pendingResult(sessionId);
-      if (pending) return record("blocked", `host-result ${pending.resultId}`);
-
       const step = steps.length;
+      if (pending) {
+        // Only what the setup supplies is ever reported (invariant 28).
+        const { resultId, ticket } = pending;
+        const values = Object.hasOwn(hostResults, resultId) ? hostResults[resultId] : undefined;
+        if (values === undefined) return record("blocked", `host-result ${resultId}`);
+        const report = { resultId, ticket, values };
+        const result = await playtest.sessions.reportResult(sessionId, report);
+        if (!result.ok) {
+          const code = result.errors[0]?.code ?? "refused";
+          refusals.push({ step, actionId: resultId, code });
+          return record("blocked", `host-result ${resultId} refused: ${code}`);
+        }
+        steps.push({ kind: "result", report });
+        scene = result.scene ?? (await playtest.client.getScene(sessionId)).value;
+        continue;
+      }
+
       const draw = drawer(seed, step);
       let moves: readonly Move[] = adapter.moves(scene);
       let accepted = false;
