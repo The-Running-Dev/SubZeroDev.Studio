@@ -6,8 +6,9 @@ import type { BatchEvent, BatchRequest, PortableCampaign, RunRecord, RunStatus, 
 import type { KindAdapter, Move } from "./adapter.js";
 import { drawer, drawMove } from "./random.js";
 import { simulationAdapter } from "./simulation.js";
+import { worldAdapter } from "./world.js";
 
-const ADAPTERS: Readonly<Record<string, KindAdapter>> = { simulation: simulationAdapter };
+const ADAPTERS: Readonly<Record<string, KindAdapter>> = { simulation: simulationAdapter, "world-graph": worldAdapter };
 
 /** Plays every run of the batch, seed by seed, and emits each record as it finishes. Never throws. */
 export async function runBatch(request: BatchRequest, emit: (event: BatchEvent) => void, skip = 0): Promise<void> {

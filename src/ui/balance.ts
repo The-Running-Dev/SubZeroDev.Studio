@@ -3,7 +3,7 @@
 import type { BatchEvent, MetricInfo, OpenCampaign, RunRecord, StudioApi } from "../shared/contract.js";
 
 /** Kinds with a kind adapter; each balancing slice adds its own. */
-const BALANCED_KINDS = new Set(["simulation"]);
+const BALANCED_KINDS = new Set(["simulation", "world-graph"]);
 
 export interface BalanceView {
   /** Shows the view for a campaign it can balance. `runnable` is whether this revision may be played. */

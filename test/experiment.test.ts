@@ -4,8 +4,9 @@ import { createPlaytest } from "@the-running-dev/game-engine/authoring";
 import { describe, expect, it } from "vitest";
 import { runBatch } from "../src/experiment/runner.ts";
 import { simulationAdapter } from "../src/experiment/simulation.ts";
+import { worldAdapter } from "../src/experiment/world.ts";
 import type { BatchEvent, BatchRequest, PortableCampaign, RunRecord } from "../src/shared/contract.ts";
-import { simulationFixture } from "./fixtures.ts";
+import { simulationFixture, worldFixture } from "./fixtures.ts";
 
 const SEEDS = Array.from({ length: 20 }, (_, index) => String(index + 1));
 
@@ -89,5 +90,49 @@ describe("a batch of a simulation", () => {
     broken.campaign.kindId = "no-such-kind";
     const { events } = await play(request(broken as unknown as PortableCampaign, ["1"]));
     expect(events.map((event) => event.kind)).toEqual(["failed"]);
+  });
+});
+
+describe("a batch of a world", () => {
+  const campaign = worldFixture();
+
+  it("gives one record for each of 20 seeds, none stuck or failed (S18.1)", async () => {
+    const { events, records } = await play(request(campaign, SEEDS, 100));
+    expect(events.at(-1)?.kind).toBe("finished");
+    expect(records.map((record) => record.seed)).toEqual(SEEDS);
+    for (const record of records) expect(["completed", "cut-off"], `${record.seed}: ${record.reason}`).toContain(record.status);
+  });
+
+  it("records what the player's view shows, and replays to it (S18.2, S17.3)", async () => {
+    const { records } = await play(request(campaign, SEEDS.slice(0, 5), 100));
+    for (const record of records) {
+      const replayed = await replay(campaign, record);
+      expect(replayed.ending).toBe(record.ending);
+      const view = replayed.scene.view.kindView as { tick: number; finances: Record<string, number> };
+      expect(record.metrics).toEqual({
+        steps: record.steps.length,
+        ticks: view.tick,
+        cash: view.finances["cashCents"],
+        revenue: view.finances["revenueTotalCents"],
+        expenses: view.finances["expensesTotalCents"],
+      });
+    }
+    expect(records.some((record) => record.metrics["ticks"]! > 0)).toBe(true);
+    expect(records.some((record) => record.metrics["expenses"]! > 0)).toBe(true);
+  });
+
+  it("gives equal records for the same request (S17.2)", async () => {
+    const batch = request(campaign, SEEDS.slice(0, 3), 100);
+    expect((await play(batch)).records).toEqual((await play(batch)).records);
+  });
+
+  it("submits only what the view can fill (S17.5)", async () => {
+    const { events, records } = await play(request(campaign, SEEDS.slice(0, 5), 100));
+    const started = events[0];
+    if (started?.kind !== "started") throw new Error("The batch did not start.");
+    expect(started.notExercised).toEqual(worldAdapter.notExercised);
+    const submitted = new Set(records.flatMap((record) => record.steps.map((step) => (step.kind === "action" ? step.actionId : ""))));
+    expect(submitted).toContain("advance_ticks");
+    expect(submitted).toContain("build");
   });
 });

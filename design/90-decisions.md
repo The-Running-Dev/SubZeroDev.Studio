@@ -4,6 +4,18 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-14 — S18: not done while the engine throws on a cut-off exit
+
+**Context:** On the world fixture, `build` of `hut` at cell (4,1), the map's only exit, is accepted,
+and a later `advance_ticks` throws `Validated world-graph map has no exit` (engine 0.19.0,
+`kinds/world-graph/tick/pipeline.js`). A random policy reaches this in 24 of seeds 1 to 200, seed 11
+among them, so S18.1 ("none `stuck` or `failed`") does not hold.
+**Chosen:** Report those runs as `failed` with the engine's message, leave S18 `todo`, and leave the
+fix to the engine.
+**Rejected:** Keeping `build` or exit cells out of the adapter, which restates a placement rule in
+Studio; treating the throw as a refused move, which hides it; changing seeds or tick counts until the
+fixture passes, which leaves the fault reachable.
+
 ### 2026-12-14 — A batch's start event carries the engine version and base digest
 
 Context: found while planning. `BalanceReport` holds `engineVersion` and `baseDigest`, `ui` builds the report, and `ui` has no engine package to compute a digest with.
