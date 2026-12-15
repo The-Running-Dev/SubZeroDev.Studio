@@ -22,6 +22,17 @@ const SCENE = "quarry-wave";
 const TEXT_AT = `#editor [data-at="/campaign/content/nodes/${SCENE}/textKey"]`;
 const ABANDON_AT = `#editor [data-at="/campaign/content/nodes/${SCENE}/choices/0/labelKey"]`;
 
+const POTION_AT = `#editor [data-at="/campaign/content/nodes/${SCENE}/choices/1/labelKey"]`;
+const KEEP = (target: string): string => `#assistant-changes input[data-keep="${target}"]`;
+const PICK = (target: string): string => `#assistant-target-list input[data-target="${target}"]`;
+
+/** What the last question sent to the fake model carried as campaign data. */
+function lastContext(model: Awaited<ReturnType<typeof startFakeModel>>): { scene: { choices: { label: string }[] }; targets: string[] } {
+  const sent = model.requests.filter((request) => request.url.endsWith("/chat/completions")).at(-1);
+  const content = (sent?.body as { messages: { content: string }[] }).messages[1]?.content ?? "";
+  return JSON.parse(content.slice(content.indexOf("\n") + 1)) as { scene: { choices: { label: string }[] }; targets: string[] };
+}
+
 const dirty = (window: Page): Promise<unknown> => window.waitForFunction(() => document.title.startsWith("●"));
 const clean = (window: Page): Promise<unknown> => window.waitForFunction(() => !document.title.startsWith("●"));
 
@@ -65,6 +76,8 @@ describe("the assistant view", () => {
       await window.click(`#editor section[data-node-id="${SCENE}"] h2`);
       await window.click("#assistant-panel summary");
       await window.waitForSelector("#assistant-send:enabled", { timeout: 10_000 });
+      // The answer changes a choice's label too, so the author chooses it first (S26.1).
+      await window.check(`#assistant-target-list input[data-target="choice.abandon.label"]`);
       const before = readFileSync(campaign, "utf8");
 
       // S25.4, S25.5: asking changes nothing; the answer shows old and new for both texts.
@@ -140,6 +153,122 @@ describe("the assistant view", () => {
       await window.fill(TEXT_AT, "Still editable.");
       await dirty(window);
       expect(await window.inputValue(TEXT_AT)).toBe("Still editable.");
+    } finally {
+      await model.stop();
+      await app.close();
+    }
+  });
+
+  it("chooses which texts the model may change and which of its proposals to keep (S26.1 to S26.8)", { timeout: 360_000 }, async () => {
+    const moon = readHollowMoon() as { campaign: { content: { nodes: Record<string, Node> } }; strings: Record<string, string> };
+    const node = moon.campaign.content.nodes[SCENE];
+    if (node === undefined) throw new Error(`Hollow Moon has no ${SCENE}`);
+    const text = (key: string | undefined): string => moon.strings[key ?? ""] ?? "";
+    const oldText = text(node.textKey);
+    const oldAbandon = text(node.choices[0]?.labelKey);
+    const oldPotion = text(node.choices[1]?.labelKey);
+    const names = ["scene.text", ...node.choices.map((choice) => `choice.${choice.id}.label`)];
+    const answer = (...changes: string[]): { content: string } => ({
+      content: JSON.stringify({ reply: "Here you are.", changes: changes.map((target) => ({ target, text: `New ${target}` })) }),
+    });
+
+    const model = await startFakeModel({ answer: answer("scene.text") });
+    const userData = writeFiles({ "settings.json": JSON.stringify({ studioSettings: 1, recentFiles: [], assistant: { address: model.address, model: "fake-model:1b" } }) });
+    const campaign = join(writeFiles({ "moon.campaign.json": JSON.stringify(moon) }), "moon.campaign.json");
+    const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+    delete env["ELECTRON_RUN_AS_NODE"];
+    const app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${userData}`], env, timeout: 60_000 });
+    try {
+      await app.evaluate(({ dialog }, opened) => {
+        dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [opened] })) as typeof dialog.showOpenDialog;
+        dialog.showMessageBoxSync = (() => 0) as typeof dialog.showMessageBoxSync;
+      }, campaign);
+      const window = await app.firstWindow();
+      await window.click("#open");
+      await window.waitForSelector(`#editor section[data-node-id="${SCENE}"]`, { timeout: 60_000 });
+      await window.click(`#editor section[data-node-id="${SCENE}"] h2`);
+      await window.click("#assistant-panel summary");
+      await window.waitForSelector("#assistant-send:enabled", { timeout: 10_000 });
+      const before = readFileSync(campaign, "utf8");
+      const chosen = (): Promise<string[]> =>
+        window.$$eval("#assistant-target-list input", (boxes: HTMLInputElement[]) => boxes.filter((box) => box.checked).map((box) => box.dataset["target"] ?? ""));
+      const ask = async (message: string): Promise<void> => {
+        await window.fill("#assistant-message", message);
+        await window.click("#assistant-send");
+      };
+
+      // S26.1: the scene's text and its four labels are listed, each label as it reads now, with only the text chosen.
+      expect(await window.$$eval("#assistant-target-list input", (boxes: HTMLInputElement[]) => boxes.map((box) => box.dataset["target"]))).toEqual(names);
+      expect(node.choices).toHaveLength(4);
+      const listed = (await window.textContent("#assistant-target-list")) ?? "";
+      for (const choice of node.choices) expect(listed).toContain(text(choice.labelKey));
+      expect(await chosen()).toEqual(["scene.text"]);
+      await window.click(`#editor section[data-node-id="start"] h2`);
+      await window.click(`#editor section[data-node-id="${SCENE}"] h2`);
+      expect(await chosen()).toEqual(["scene.text"]);
+
+      // S26.8: choosing and taking back changes nothing.
+      await window.check(PICK("choice.abandon.label"));
+      await window.uncheck(PICK("choice.abandon.label"));
+      expect(await window.title()).not.toMatch(/^●/);
+      expect(readFileSync(campaign, "utf8")).toBe(before);
+
+      // S26.2: only the chosen text is listed as one the model may change; the labels still go with the scene.
+      await ask("Make it tense.");
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 60_000 });
+      expect(lastContext(model).targets).toEqual(["scene.text"]);
+      expect(lastContext(model).scene.choices.map((choice) => choice.label)).toEqual(node.choices.map((choice) => text(choice.labelKey)));
+      await window.click("#assistant-discard");
+
+      // S26.3: an answer that names a text that was not chosen proposes nothing and says it could not be used.
+      model.answer = answer("choice.abandon.label");
+      await ask("Again.");
+      await window.waitForFunction(() => document.getElementById("assistant-status")?.textContent?.includes("could not be used") === true, undefined, { timeout: 60_000 });
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(await window.textContent("#assistant-changes")).toBe("");
+
+      // S26.6, S26.7: three proposed texts are kept at first; leaving one out and taking it back re-checks the copy.
+      await window.check(PICK("choice.abandon.label"));
+      await window.check(PICK("choice.use-potion.label"));
+      model.answer = answer("scene.text", "choice.abandon.label", "choice.use-potion.label");
+      await ask("All three.");
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 60_000 });
+      expect(lastContext(model).targets).toEqual(["scene.text", "choice.abandon.label", "choice.use-potion.label"]);
+      expect(await window.$$eval("#assistant-changes input[data-keep]", (boxes: HTMLInputElement[]) => boxes.every((box) => box.checked))).toBe(true);
+      expect(await window.$$eval("#assistant-changes input[data-keep]", (boxes: HTMLInputElement[]) => boxes.length)).toBe(3);
+      await window.uncheck(KEEP("choice.use-potion.label"));
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 120_000 });
+      await window.uncheck(KEEP("scene.text"));
+      await window.uncheck(KEEP("choice.abandon.label"));
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(await window.textContent("#assistant-reason")).toContain("Keep at least one");
+      await window.check(KEEP("scene.text"));
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 120_000 });
+      await window.check(KEEP("choice.abandon.label"));
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 120_000 });
+      expect(await window.title()).not.toMatch(/^●/);
+      expect(readFileSync(campaign, "utf8")).toBe(before);
+
+      await window.click("#assistant-accept");
+      await dirty(window);
+      expect(await window.inputValue(TEXT_AT)).toBe("New scene.text");
+      expect(await window.inputValue(ABANDON_AT)).toBe("New choice.abandon.label");
+      expect(await window.inputValue(POTION_AT)).toBe(oldPotion);
+      await menu(app, "undo");
+      await window.waitForFunction((at) => (document.querySelector(at) as HTMLInputElement | null)?.value !== undefined, TEXT_AT);
+      expect(await window.inputValue(TEXT_AT)).toBe(oldText);
+      expect(await window.inputValue(ABANDON_AT)).toBe(oldAbandon);
+      expect(await window.inputValue(POTION_AT)).toBe(oldPotion);
+      await clean(window);
+
+      // S26.4: with nothing chosen a question can still be sent, with no text listed, and the answer is shown.
+      for (const name of names) await window.uncheck(PICK(name));
+      model.answer = { content: JSON.stringify({ reply: "It is about a wave.", changes: [] }) };
+      await ask("What is this scene about?");
+      await window.waitForFunction(() => document.getElementById("assistant-reply")?.textContent === "It is about a wave.", undefined, { timeout: 60_000 });
+      expect(lastContext(model).targets).toEqual([]);
+      expect(readFileSync(campaign, "utf8")).toBe(before);
     } finally {
       await model.stop();
       await app.close();

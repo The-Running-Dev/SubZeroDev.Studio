@@ -2,7 +2,7 @@
 // what it proposes is shown beside what the scene says now. Nothing is applied until the author accepts,
 // and then it is one edit (invariants 30 and 34). Asking, cancelling, failing and discarding change nothing.
 import { applyOperations } from "../document/patch.js";
-import { assistantRequest, proposalOf, type Proposal } from "../document/assistant.js";
+import { assistantRequest, assistantTargets, assistantTexts, proposalOf, type Proposal } from "../document/assistant.js";
 import type { AssistantReply, AssistantSettings, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
 
 /**
@@ -16,8 +16,9 @@ export function newErrors(before: readonly Finding[], after: readonly Finding[])
 }
 
 /** What stands between a proposal and Accept: null when nothing does, else the reason, in words. */
-export function whyNotAccepted(asked: Revision, now: Revision | null, copy: "checking" | "unchecked" | readonly Finding[]): string | null {
+export function whyNotAccepted(asked: Revision, now: Revision | null, copy: "none" | "checking" | "unchecked" | readonly Finding[]): string | null {
   if (now !== asked) return "The campaign changed after this was asked, so the proposal no longer fits it. Discard it and ask again.";
+  if (copy === "none") return "No text is kept, so there is nothing to accept. Keep at least one, or discard.";
   if (copy === "checking") return "Checking the changed copy…";
   if (copy === "unchecked") return "Studio could not check the changed copy, so it is not offered.";
   // An internal error means the check itself did not run (the engine host was lost), whatever the original showed.
@@ -25,6 +26,21 @@ export function whyNotAccepted(asked: Revision, now: Revision | null, copy: "che
   const [first] = copy;
   if (first !== undefined) return `The changed copy would have an error the campaign does not have: ${first.message}`;
   return null;
+}
+
+/** The texts chosen when a scene is first selected: its own text, if the assistant may change it. */
+export function defaultChosen(targets: readonly string[]): string[] {
+  return targets.includes("scene.text") ? ["scene.text"] : [];
+}
+
+/**
+ * Records a finished check of the copy for kept texts, only if no later choice of kept texts has begun since
+ * (a check for an earlier choice says nothing about this one). Says whether it was recorded.
+ */
+export function settle(current: { run: number; copy: unknown }, started: number, copy: "unchecked" | readonly Finding[]): boolean {
+  if (current.run !== started) return false;
+  current.copy = copy;
+  return true;
 }
 
 type Describe = (error: StudioError) => string;
@@ -39,9 +55,19 @@ interface Asked {
 
 interface Shown {
   readonly asked: Asked;
-  readonly proposal: Proposal;
-  /** The copy's check: pending, failed to run, or its new errors. */
-  copy: "checking" | "unchecked" | readonly Finding[];
+  readonly answer: AssistantReply;
+  /** The targets the answer proposes new text for, in its order. */
+  readonly proposed: readonly string[];
+  /** The proposed targets the author keeps. */
+  readonly kept: Set<string>;
+  /** The edit of the kept texts, whose copy is checked; null when none is kept. */
+  proposal: Proposal | null;
+  /** Counts the choices of kept texts, so a check finishing for an earlier one is ignored. */
+  run: number;
+  /** The check of the campaign as it stands, made once however many choices of kept texts follow. */
+  original: Promise<Awaited<ReturnType<StudioApi["check"]>>> | null;
+  /** The copy's check: nothing to check, pending, failed to run, or its new errors. */
+  copy: "none" | "checking" | "unchecked" | readonly Finding[];
 }
 
 export interface AssistantView {
@@ -65,6 +91,8 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const refresh = element<HTMLButtonElement>("assistant-refresh");
   const setup = element<HTMLParagraphElement>("assistant-setup");
   const form = element<HTMLFormElement>("assistant-ask");
+  const targetList = element<HTMLDivElement>("assistant-target-list");
+  const targetsNone = element<HTMLParagraphElement>("assistant-targets-none");
   const message = element<HTMLTextAreaElement>("assistant-message");
   const send = element<HTMLButtonElement>("assistant-send");
   const cancel = element<HTMLButtonElement>("assistant-cancel");
@@ -85,6 +113,10 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   let waiting: Asked | null = null;
   let timer: number | null = null;
   let shown: Shown | null = null;
+  /** The scene whose texts are chosen, and the names chosen: the author's choice, kept while that scene stays selected. */
+  let chosenFor: string | null = null;
+  let targetsDrawn = "";
+  let chosen = new Set<string>();
   /** Counts resets, so an answer for a campaign that has gone is dropped. */
   let generation = 0;
   let listing = 0;
@@ -99,6 +131,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   };
   const askable = (): boolean => campaign !== null && selected !== null && settings?.model !== undefined && settings.model !== null && waiting === null;
   const render = (): void => {
+    renderTargets();
     const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
     section.hidden = campaign === null || !hasScenes(campaign.document);
     send.disabled = !askable() || !here;
@@ -114,6 +147,44 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       discard.disabled = false;
       reason.textContent = why ?? "";
     }
+  };
+  const renderTargets = (): void => {
+    const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
+    if (!here || campaign === null || selected === null) {
+      chosenFor = null;
+      chosen = new Set();
+      targetsDrawn = "";
+      targetList.replaceChildren();
+      targetsNone.textContent = "";
+      return;
+    }
+    const names = assistantTargets(campaign.document, selected);
+    if (chosenFor !== selected) {
+      chosenFor = selected;
+      chosen = new Set(defaultChosen(names));
+    }
+    chosen = new Set([...chosen].filter((name) => names.includes(name)));
+    const texts = assistantTexts(campaign.document, selected);
+    // The boxes are redrawn only when what they show changed, so a check finishing does not take the keyboard's place from the author.
+    const drawn = JSON.stringify([selected, texts]);
+    if (drawn === targetsDrawn) return;
+    targetsDrawn = drawn;
+    targetList.replaceChildren(
+      ...texts.map(({ name, text }) => {
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.dataset["target"] = name;
+        box.checked = chosen.has(name);
+        box.addEventListener("change", () => {
+          if (box.checked) chosen.add(name);
+          else chosen.delete(name);
+        });
+        label.append(box, name === "scene.text" ? " Scene text" : ` Choice: ${text}`);
+        return label;
+      }),
+    );
+    targetsNone.textContent = names.length === 0 ? "This scene has no text the assistant may change. You can still ask it a question." : "";
   };
   const clearProposal = (): void => {
     shown = null;
@@ -182,25 +253,32 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     return true;
   };
 
-  const check = async (current: Shown): Promise<void> => {
+  const check = async (current: Shown, started: number): Promise<void> => {
     const mine = generation;
     const { asked, proposal } = current;
+    if (proposal === null) return;
     const copy = applyOperations(asked.document, proposal.edit.operations);
     if (!copy.ok) {
-      current.copy = "unchecked";
-      render();
+      if (settle(current, started, "unchecked")) render();
       return;
     }
-    let before: Awaited<ReturnType<StudioApi["check"]>>;
-    let after: Awaited<ReturnType<StudioApi["check"]>>;
-    try {
-      [before, after] = await Promise.all([studio.check(asked.document, asked.revision), studio.check(copy.value.document as PortableCampaign, asked.revision)]);
-    } catch {
-      before = after = { ok: false, error: { kind: "file", error: { kind: "io", path: "", code: "CHECK_FAILED" } } };
-    }
+    const failed = { ok: false, error: { kind: "file", error: { kind: "io", path: "", code: "CHECK_FAILED" } } } as const;
+    current.original ??= studio.check(asked.document, asked.revision).catch(() => failed);
+    const [before, after] = await Promise.all([current.original, studio.check(copy.value.document as PortableCampaign, asked.revision).catch(() => failed)]);
     if (mine !== generation || shown !== current) return;
-    current.copy = before.ok && after.ok ? newErrors(before.value.findings, after.value.findings) : "unchecked";
+    // A check that failed is not kept: the next choice asks again.
+    if (!before.ok) current.original = null;
+    if (settle(current, started, before.ok && after.ok ? newErrors(before.value.findings, after.value.findings) : "unchecked")) render();
+  };
+
+  /** Makes the edit of the kept texts alone, and checks its copy: what is applied is what was checked. */
+  const keep = (current: Shown): void => {
+    current.run += 1;
+    const kept = current.answer.changes.filter((change) => current.kept.has(change.target));
+    current.proposal = current.kept.size === 0 ? null : proposalOf(current.asked.document, current.asked.sceneId, kept);
+    current.copy = current.proposal === null ? "none" : "checking";
     render();
+    void check(current, current.run);
   };
 
   const ask = async (): Promise<void> => {
@@ -210,7 +288,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       say("Write what you want to ask first.");
       return;
     }
-    const built = assistantRequest(campaign.document, selected, [], text);
+    const built = assistantRequest(campaign.document, selected, [...chosen], [], text);
     clearProposal();
     if (!built.ok) {
       say(describeError({ kind: "assistant", error: built.error }));
@@ -257,11 +335,30 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       render();
       return;
     }
-    say("The model proposes this change. Nothing has been applied.");
-    changes.replaceChildren(row(["Text", "Now", "Proposed"], "th"), ...proposal.texts.map((text) => row([text.target, text.before, text.after])));
-    shown = { asked, proposal, copy: "checking" };
+    say("The model proposes this change. Nothing has been applied. Untick a text to leave it out.");
+    const current: Shown = { asked, answer, proposed: proposal.texts.map((text) => text.target), kept: new Set(proposal.texts.map((text) => text.target)), proposal, original: null, run: 0, copy: "checking" };
+    shown = current;
+    changes.replaceChildren(
+      row(["Keep", "Text", "Now", "Proposed"], "th"),
+      ...proposal.texts.map((text) => {
+        const line = row(["", text.target, text.before, text.after]);
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = true;
+        box.dataset["keep"] = text.target;
+        box.setAttribute("aria-label", `Keep the new ${text.target}`);
+        box.addEventListener("change", () => {
+          if (shown !== current) return;
+          if (box.checked) current.kept.add(text.target);
+          else current.kept.delete(text.target);
+          keep(current);
+        });
+        line.firstElementChild?.appendChild(box);
+        return line;
+      }),
+    );
     render();
-    void check(shown);
+    void check(current, current.run);
   };
 
   form.addEventListener("submit", (event) => {
@@ -278,7 +375,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   });
   acceptButton.addEventListener("click", () => {
     const current = shown;
-    if (current === null || whyNotAccepted(current.asked.revision, campaign?.revision ?? null, current.copy) !== null) return;
+    if (current === null || current.proposal === null || whyNotAccepted(current.asked.revision, campaign?.revision ?? null, current.copy) !== null) return;
     clearProposal();
     say("Applied as one change. Undo takes it back.");
     accept(current.proposal.edit, current.asked.revision);

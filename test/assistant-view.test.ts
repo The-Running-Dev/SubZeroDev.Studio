@@ -1,7 +1,7 @@
 // S25.6's rules for when Accept is offered, without a window.
 import { describe, expect, it } from "vitest";
 import type { Finding } from "../src/shared/contract.ts";
-import { newErrors, whyNotAccepted } from "../src/ui/assistant.ts";
+import { defaultChosen, newErrors, settle, whyNotAccepted } from "../src/ui/assistant.ts";
 
 const finding = (severity: Finding["severity"], code: string, pointer: string, message = code): Finding => ({ stage: "schema", severity, code, message, location: { pointer } as Finding["location"] });
 
@@ -29,5 +29,27 @@ describe("Accept (S25.6)", () => {
     expect(newErrors([old], [old, finding("warning", "w", "/z")])).toEqual([]);
     expect(newErrors([old], [old, fresh])).toEqual([fresh]);
     expect(whyNotAccepted(1, 1, newErrors([], [fresh]))).toContain("The new one.");
+  });
+});
+
+describe("choosing and keeping texts (S26.1, S26.7)", () => {
+  it("S26.1: a scene starts with its own text chosen, or nothing when it has none to change", () => {
+    expect(defaultChosen(["scene.text", "choice.a.label"])).toEqual(["scene.text"]);
+    expect(defaultChosen(["choice.a.label"])).toEqual([]);
+    expect(defaultChosen([])).toEqual([]);
+  });
+
+  it("S26.7: with none kept, Accept is withheld and the reason says to keep a text", () => {
+    expect(whyNotAccepted(2, 2, "none")).toContain("Keep at least one");
+  });
+
+  it("S26.7: a check that finishes for an earlier choice of kept texts is ignored", () => {
+    const current: { run: number; copy: unknown } = { run: 1, copy: "checking" };
+    current.run = 2;
+    current.copy = "checking";
+    expect(settle(current, 1, [])).toBe(false);
+    expect(current.copy).toBe("checking");
+    expect(settle(current, 2, [])).toBe(true);
+    expect(current.copy).toEqual([]);
   });
 });

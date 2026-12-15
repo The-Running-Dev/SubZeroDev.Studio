@@ -547,7 +547,7 @@ choices, simulations and worlds, included campaigns' scenes, showing the answer 
 a model.
 
 ## S26 — Choose which texts the assistant may change
-Status: todo
+Status: done
 Delivers: An author says which of a scene's texts the assistant may rewrite before asking, and then takes the
           suggestions they like and leaves out the rest.
 Touches: `document` (`assistantTargets`, `assistantRequest`'s `chosen`), `ui` (the assistant view)
