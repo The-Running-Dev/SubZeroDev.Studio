@@ -19,23 +19,23 @@ function runCheck(packageJson: string, schema: string) {
 
 describe("S1.6: the schema names the pinned engine", () => {
   it("passes for this repository's package.json and schema", () => {
-    expect(pinnedEngineVersion(JSON.parse(packageText))).toBe("0.19.0");
-    expect(schemaEngineVersion(JSON.parse(schemaText))).toBe("0.19.0");
+    expect(pinnedEngineVersion(JSON.parse(packageText))).toBe("0.19.2");
+    expect(schemaEngineVersion(JSON.parse(schemaText))).toBe("0.19.2");
     const run = runCheck(packageText, schemaText);
     expect(run.status, run.stderr).toBe(0);
   });
 
   it("fails naming both versions when package.json pins another engine", () => {
-    const run = runCheck(packageText.replace("game-engine-0.19.0.tgz", "game-engine-0.18.0.tgz"), schemaText);
+    const run = runCheck(packageText.replace("game-engine-0.19.2.tgz", "game-engine-0.18.0.tgz"), schemaText);
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("0.19.0");
+    expect(run.stderr).toContain("0.19.2");
     expect(run.stderr).toContain("0.18.0");
   });
 
   it("fails naming both versions when the schema names another engine", () => {
-    const run = runCheck(packageText, schemaText.replace("game-engine 0.19.0", "game-engine 0.20.0"));
+    const run = runCheck(packageText, schemaText.replace("game-engine 0.19.2", "game-engine 0.20.0"));
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("0.19.0");
+    expect(run.stderr).toContain("0.19.2");
     expect(run.stderr).toContain("0.20.0");
   });
 

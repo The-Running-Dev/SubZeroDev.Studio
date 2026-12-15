@@ -217,7 +217,7 @@ describe("a placement rule in a nested form (S14.4)", () => {
     open = item(open, "scenery", SCENERY, `${SCENERY}/placementRules`);
     open = apply(open, switchVariant(schema, open, nodeAt(form(open), RULE, "union"), 2));
     // Only a file can hold one: the form refuses an edit that changes a value's type, and the window opens no
-    // file the schema rejects. The engine checks no rule's ids (2026-12-13, S14.4). A zone id that is not text:
+    // file the schema rejects. Engine 0.19.1 checks a rule's ids (engine issue 779), so only the schema finding is asserted (2026-12-13, S14.4). A zone id that is not text:
     // the rule is still a zone rule, its id is not.
     const invalid = structuredClone(open.document);
     (valueAt(invalid, RULE) as Node).zoneIds = ["shore", 5];
@@ -226,9 +226,9 @@ describe("a placement rule in a nested form (S14.4)", () => {
     expect(findings.filter((finding) => finding.location?.pointer === bad)).toMatchObject([{ stage: "schema", severity: "error" }]);
     expect(nodeAt(form(opened(invalid)), RULE, "union").variant).toBe(2);
     expect(nodeAt(form(opened(invalid)), bad).name).toBeDefined();
-    // Removed in the form, it passes.
+    // Removed in the form, the schema has nothing to say; the engine still finds the zone "shore" unknown.
     const reopened = opened(invalid);
     const fixed = apply(reopened, removeValue(reopened, bad, "zoneIds"));
-    expect(checkDocument(check, 0, fixed.document).findings.filter((finding) => finding.location?.pointer.startsWith(RULE))).toEqual([]);
+    expect(checkDocument(check, 0, fixed.document).findings.filter((finding) => finding.stage === "schema" && finding.location?.pointer.startsWith(RULE))).toEqual([]);
   });
 });

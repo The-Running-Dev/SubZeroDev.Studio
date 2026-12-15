@@ -18,7 +18,7 @@
     "smoke:packaged": "node scripts/smoke-packaged.ts"
   },
   "dependencies": {
-    "@the-running-dev/game-engine": "file:vendor/the-running-dev-game-engine-0.19.0.tgz",
+    "@the-running-dev/game-engine": "file:vendor/the-running-dev-game-engine-0.19.2.tgz",
     "ajv": "8.20.0",
     "electron-updater": "6.8.12"
   },

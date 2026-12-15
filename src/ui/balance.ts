@@ -5,7 +5,7 @@ import { candidateOf, contentNumbers, differences, holderOf } from "./candidate.
 import { judge, summarize, toTarget } from "./summaries.js";
 
 /** Kinds with a kind adapter; each balancing slice adds its own. */
-const BALANCED_KINDS = new Set(["simulation", "story-graph"]);
+const BALANCED_KINDS = new Set(["simulation", "story-graph", "world-graph"]);
 
 /** Each result the campaign's scenes wait on, with the names of the values it declares. */
 export function hostWaits(document: PortableCampaign): string[] {

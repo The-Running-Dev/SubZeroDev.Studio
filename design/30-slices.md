@@ -397,7 +397,7 @@ Out of scope: the other kinds (S18, S19), cancel and recovery (S20), targets and
 (S22), scripts (S23), export (S24), parallel runs.
 
 ## S18 — Run a batch of a world
-Status: todo
+Status: done
 Delivers: An author of a world campaign gets the same batch for it.
 Touches: `experiment` (the world-graph adapter)
 Depends on: S17
