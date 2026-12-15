@@ -505,10 +505,11 @@ Out of scope: reading a report back, history of batches, other formats.
 
 The third of the brief's tools, from S25. The order proves first that a model small enough for the
 author's own machine proposes text worth accepting, on one story scene. If it does not, the work stops
-there and the author decides. After S25 come follow-up messages that remember the conversation,
-structural changes to a story, then simulations and worlds. Those are sliced when S25 has been tried,
-because what it shows decides their design (contract, *Unresolved*). The first assistant release needs
-all three kinds.
+there and the author decides. S25 showed that the model writes usable text when only a little may
+change, and damages labels when everything may, so S26 gives the author that control. After it come
+follow-up messages that remember the conversation, structural changes to a story, then simulations and
+worlds. Those are sliced when S26 has been tried, because what it shows decides their design (contract,
+*Unresolved*). The first assistant release needs all three kinds.
 
 ## S25 — Ask for a change to a scene's text and accept it
 Status: done
@@ -544,3 +545,35 @@ Acceptance:
 Out of scope: remembering earlier messages (each question is sent with no `turns`), adding or linking scenes and
 choices, simulations and worlds, included campaigns' scenes, showing the answer as it arrives, installing or starting
 a model.
+
+## S26 — Choose which texts the assistant may change
+Status: todo
+Delivers: An author says which of a scene's texts the assistant may rewrite before asking, and then takes the
+          suggestions they like and leaves out the rest.
+Touches: `document` (`assistantTargets`, `assistantRequest`'s `chosen`), `ui` (the assistant view)
+Depends on: S25
+Acceptance:
+  - S26.1 With Hollow Moon's `quarry-wave` selected, the view lists `scene.text` and its four choices' labels, each
+    choice shown by its current label, and only `scene.text` is chosen. Selecting another scene, then this one again,
+    gives the same.
+  - S26.2 With nothing but the default chosen, the request the fake server receives has `targets` equal to
+    `["scene.text"]` and still holds the scene's four labels. With `abandon`'s label chosen too, it has
+    `["scene.text", "choice.abandon.label"]`, whichever was chosen first.
+  - S26.3 An answer that names a target of the scene the author did not choose proposes nothing and says it could not be
+    used.
+  - S26.4 With nothing chosen, a question can still be sent, with `targets` empty, and its answer shown.
+  - S26.5 A text whose key the document uses twice is not listed. A scene with no text that can be chosen says so, and a
+    question about it can still be sent.
+  - S26.6 An answer with new text for the scene and two labels shows all three kept. After one label is left out, Accept
+    changes exactly the other two strings in one undo step, and undo gives back the document as it was.
+  - S26.7 Leaving a text out or taking it back withholds Accept until a copy with exactly the kept texts has been checked,
+    and a check that finishes for an earlier choice is ignored. With no text kept, Accept is not offered and the view
+    says why.
+  - S26.8 Choosing targets and leaving texts out leave the document, revision, unsaved mark, undo history and campaign
+    file unchanged.
+  - S26.9 By hand, a real local model is asked "Make this more tense." about `start`, `town`, `road`, `forest` and
+    `camp`, once each with the default choice and once with two labels chosen as well. The decision log records the
+    model, the times, and how many of the proposed texts the author would keep.
+Out of scope: remembering earlier messages, remembering the choice after another scene is selected or after a restart,
+choosing every label at once, editing a suggestion before accepting it, asking again for one text alone, changes to the
+assistant's fixed instructions, adding or linking scenes and choices, simulations and worlds.

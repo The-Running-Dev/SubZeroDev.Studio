@@ -213,7 +213,10 @@ about, the author's message and the model's answer. Opening another campaign cle
 author sends a message: the campaign's title, the selected scene (its text, and its choices with
 their labels and where they go), and the scenes one step away in either direction, in the same
 form. It also lists the *targets*: the places in the selected scene whose text the model may
-replace, which are the scene's text and each choice's label.
+replace. The author chooses them before asking, from the scene's text and its choices' labels. The
+scene's text alone is chosen to begin with, and again whenever another scene is selected. A text whose
+key the campaign uses in more than one place cannot be chosen, because changing it would change the
+other places too. With no target chosen, the model can only answer in words.
 
 **Assistant request.** The context, the earlier exchanges about the same scene, and the new message.
 It is at most 6,000 bytes. The title, the selected scene and the message always go in whole; linked
@@ -226,8 +229,9 @@ error. At its usual settings Ollama holds 4,096 tokens for the question and the 
 answer of up to 1,024 tokens. It is an estimate: text in some other scripts costs more tokens per
 byte, and a server set to hold less can still overflow.
 
-**Proposal.** One per window at most: the new text for each target the model named, the edit made
-from them, the revision it was made against, the old text, and the findings of the check on a copy.
+**Proposal.** One per window at most: the new text for each target the model named, which of them the
+author keeps (all, to begin with), the edit made from the kept ones, the revision it was made against,
+the old text, and the findings of the check on a copy.
 A later answer that proposes something replaces it; an answer with only words leaves it. It is
 *stale* while the current revision is not its own; that is derived.
 
@@ -384,7 +388,8 @@ new run, and it never replaces a campaign that is open.
 **Asking the assistant.** The author selects a story scene, writes a message and sends it. This needs
 a model to have been chosen; until then the view explains that the author runs a model server
 themselves, asks for its address and lists the models it offers.
-1. `document` builds the request from the current document, within the size limit.
+1. The author leaves the scene's text as the only one the model may change, or chooses others.
+   `document` builds the request from the current document and that choice, within the size limit.
 2. `shell` passes it to `assistant`, which adds Studio's fixed instructions and the form the answer
    must take, and sends it to the author's model server. The form allows words and new text for the
    listed targets, and nothing else.
@@ -395,10 +400,13 @@ themselves, asks for its address and lists the models it offers.
 5. The view adds the exchange to the conversation. If the answer holds new text that differs from
    the old, `document` makes one edit from it and applies it to a copy, and `engine-host` checks the
    copy. The view shows each place with its old and new text, and any error the change would add.
+6. The author can leave out any of the new texts, and take it back in. Each time, the edit is made
+   again from the kept ones and a new copy is checked.
 
-**Accepting a proposal.** This is allowed only while the proposal is not stale, its check has
-finished, and it adds no error the campaign did not have already. `document` applies it as one edit;
-it is checked like any other, and undo reverses all of it. Discard drops it and leaves the
+**Accepting a proposal.** This is allowed only while the proposal is not stale, at least one text is
+kept, the check of exactly the kept texts has finished, and they add no error the campaign did not have
+already. `document` applies them as one edit; it is checked like any other, and undo reverses all of
+it. The texts left out are dropped with the proposal. Discard drops all of it and leaves the
 conversation.
 
 **Creating a campaign.** "New story-graph campaign" makes a minimal document that passes every
@@ -612,6 +620,14 @@ author asking, except the single automatic restart of `engine-host`.
 21. **Keeping the conversation.** Chosen: in memory only.
     - Rejected: saving it beside the campaign. Another format to keep reading, and drafts the author
       rejected would be left in the campaign's folder.
+22. **Who decides which texts may change** (2026-12-15, after S25). Chosen: the author, before asking,
+    with the scene's text alone as the default; and again on the answer, text by text.
+    - Rejected: telling the model in its instructions to change less. Nothing enforces it, and how much
+      changes would still depend on how the author words the message.
+    - Rejected: leaving texts out of the answer only. The model would still write every label first: up
+      to 112 seconds against 15 to 38 for the scene's text alone.
+    - Rejected: choosing before asking only. One bad label among several good ones would mean asking
+      again and losing the good ones.
 
 ## Open questions
 
@@ -633,6 +649,12 @@ author's own linked machines. The view says so where the address is set.
 card answered three Hollow Moon requests in the required form, each naming only listed targets. The
 first took two minutes and the rest about ten seconds; the writing was usable but plain. LM Studio
 and llama.cpp's server have not been tried.
+
+After S25 the same model was asked about seven Hollow Moon scenes of 5 to 28 targets, in two ways.
+Asked to make "this scene's text" more tense, it changed only the scene's text in all seven, in 15 to
+38 seconds. Asked to "make this more tense", it rewrote every target in five of the seven, in up to 112
+seconds, and many labels lost their meaning ("Travel to Thorn camp" became "Bivouac at Thorn Camp").
+What the model may change decides both the quality and the wait, so the author sets it.
 
 Nothing else is open. The four left open when this design merged were answered on 2026-12-12 and are recorded in
 [the decision log](90-decisions.md): the platforms and signing (*Distribution*), included
