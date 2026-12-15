@@ -679,5 +679,5 @@ The design does not yet determine these signatures:
 3. **The AI assistant.** A later tool. Its surface is not designed here; the contract commits it
    only to `Edit` and `EngineHost`.
 4. **Kind adapters.** How each adapter derives parameter values from a kind's projection, the
-   metric ids, and which view field each reads are not verified against engine 0.19.0. The first
-   balancing slice of each kind pins them by test.
+   metric ids, and which view field each reads are pinned by test for each kind against engine 0.19.2
+   (S17, S18, S19).
