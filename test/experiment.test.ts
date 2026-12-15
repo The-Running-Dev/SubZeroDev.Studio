@@ -4,8 +4,9 @@ import { createPlaytest } from "@the-running-dev/game-engine/authoring";
 import { describe, expect, it, vi } from "vitest";
 import { runBatch } from "../src/experiment/runner.ts";
 import { simulationAdapter } from "../src/experiment/simulation.ts";
+import { worldAdapter } from "../src/experiment/world.ts";
 import type { BatchEvent, BatchRequest, PortableCampaign, RunRecord } from "../src/shared/contract.ts";
-import { simulationFixture } from "./fixtures.ts";
+import { simulationFixture, worldFixture } from "./fixtures.ts";
 import { readHollowMoon } from "./support.ts";
 
 const SEEDS = Array.from({ length: 20 }, (_, index) => String(index + 1));
@@ -169,5 +170,48 @@ describe("a batch of a story", () => {
       const numbers = view.stats.filter((stat) => typeof stat.value === "number").map((stat) => [`var:${stat.var}`, stat.value]);
       expect(record.metrics).toEqual({ steps: record.steps.length, ...Object.fromEntries(numbers) });
     }
+  });
+});
+
+describe("a batch of a world", () => {
+  const campaign = worldFixture();
+
+  // Red until the engine stops throwing "Validated world-graph map has no exit" when a build covers the
+  // only exit (engine issue 780): such a run is reported as failed, not hidden or worked around.
+  it("gives 20 records, none stuck or failed (S18.1)", async () => {
+    const { records } = await play(request(campaign, SEEDS, 100));
+    expect(records).toHaveLength(20);
+    for (const record of records) expect(["completed", "cut-off"], `${record.seed}: ${record.reason}`).toContain(record.status);
+  });
+
+  it("carries ticks, cash, total revenue, total expenses and steps (S18.2)", async () => {
+    const { records } = await play(request(campaign, SEEDS.slice(0, 5), 100));
+    for (const record of records.filter((entry) => entry.status !== "failed")) {
+      expect(Object.keys(record.metrics).sort()).toEqual(["cash", "expensesTotal", "revenueTotal", "steps", "ticks"]);
+    }
+    expect(records.some((record) => record.metrics["ticks"]! > 0)).toBe(true);
+  });
+
+  it("gives equal records for the same request (S18.3, S17.2)", async () => {
+    const batch = request(campaign, SEEDS.slice(0, 5), 100);
+    expect((await play(batch)).records).toEqual((await play(batch)).records);
+  });
+
+  it("replays each run that did not fail to the same ending and metrics (S18.3, S17.3)", async () => {
+    const { records } = await play(request(campaign, SEEDS, 100));
+    const kept = records.filter((record) => record.status !== "failed");
+    expect(kept.length).toBeGreaterThan(0);
+    for (const record of kept) {
+      const replayed = await replay(campaign, record);
+      expect(replayed.ending).toBe(record.ending);
+      expect(record.metrics).toEqual({ steps: record.steps.length, ...worldAdapter.measure(replayed.first, replayed.scene) });
+    }
+  });
+
+  it("never submits what the view cannot fill, and names it (S18.3, S17.5)", async () => {
+    const { events } = await play(request(campaign, SEEDS.slice(0, 5), 100));
+    const started = events[0];
+    if (started?.kind !== "started") throw new Error("The batch did not start.");
+    expect(started.notExercised).toEqual(worldAdapter.notExercised);
   });
 });
