@@ -507,10 +507,11 @@ Nothing else is open. The four left open when this design merged were answered o
 campaigns found in the same folder (*Control flow*), and a conversion script per campaign
 repository.
 
-**Balancing, not yet verified.** Whether engine 0.19.0's public projections give a policy enough
-to fill each kind's action parameters, and show each metric named above, has not been run. The
-first balancing slice of each kind proves it. Where it does not, the gap is reported and decided
-(an engine change or a smaller scope); Studio does not read internal state or restate engine
-rules to close it. The seed, step and time limits are provisional until those runs are timed.
+**Balancing, verified.** S17, S18 and S19 ran a batch of each kind against engine 0.19.2: the public
+projections give a policy enough to fill the parameters the adapters offer, and show each metric named
+above. What a view cannot fill is reported as `notExercised`, not read from internal state. A gap in the
+engine is reported and decided (an engine change or a smaller scope), as with the covered exit in
+[SubZeroDev.GameEngine#780](https://github.com/The-Running-Dev/SubZeroDev.GameEngine/issues/780). The seed,
+step and time limits stay provisional until those runs are timed.
 
 The AI assistant's provider stays open in the decision log; it belongs to that tool's own design.
