@@ -46,6 +46,34 @@
         <div id="playtest-tick" hidden><button id="playtest-advance" type="button">Advance 1 tick</button></div>
         <form id="playtest-result" aria-label="Result" hidden></form>
       </section>
+      <section id="assistant" aria-label="Assistant" hidden>
+        <details id="assistant-panel">
+          <summary>Assistant</summary>
+          <form id="assistant-settings" class="controls" novalidate>
+            <label>Model server <input id="assistant-address" type="text" spellcheck="false" /></label>
+            <label>Model <select id="assistant-model"></select></label>
+            <button id="assistant-refresh" type="button">List models</button>
+          </form>
+          <p id="assistant-setup" role="status"></p>
+          <form id="assistant-ask" novalidate>
+            <label>Ask about the selected scene <textarea id="assistant-message" rows="3"></textarea></label>
+            <div class="controls">
+              <button id="assistant-send" type="submit" disabled>Ask</button>
+              <button id="assistant-cancel" type="button" disabled>Cancel</button>
+              <span id="assistant-elapsed"></span>
+            </div>
+          </form>
+          <p id="assistant-status" role="status"></p>
+          <p id="assistant-left-out"></p>
+          <p id="assistant-reply"></p>
+          <table id="assistant-changes"></table>
+          <div class="controls">
+            <button id="assistant-accept" type="button" disabled>Accept</button>
+            <button id="assistant-discard" type="button" disabled>Discard</button>
+          </div>
+          <p id="assistant-reason"></p>
+        </details>
+      </section>
       <section id="balance" aria-label="Balancing" hidden>
         <details id="balance-panel">
           <summary>Balancing</summary>

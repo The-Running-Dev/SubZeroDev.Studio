@@ -39,6 +39,7 @@ import type {
   StudioApi,
   StudioError,
 } from "../shared/contract.js";
+import { createAssistantView } from "./assistant.js";
 import { createBalanceView } from "./balance.js";
 import { createCanvas } from "./canvas.js";
 import { createChainView } from "./chain-view.js";
@@ -140,6 +141,7 @@ const canvas = createCanvas(document.getElementById("graph-canvas") as unknown a
 });
 
 const balanceView = createBalanceView(window.studio, describeStudioError, acceptChange);
+const assistantView = createAssistantView(window.studio, describeStudioError, acceptChange);
 
 /** The open campaign. It changes only through `document`'s functions (invariant 3). */
 let campaign: OpenCampaign | null = null;
@@ -396,6 +398,7 @@ function render(opened: Result<OpenedCampaign, StudioError>): void {
   tableView.reset();
   chainView.reset();
   balanceView.reset();
+  assistantView.reset();
   // The shell stopped the window's playtest when it opened this file.
   endPlaytest("");
   buildEditor(campaign);
@@ -428,6 +431,7 @@ function startNewStory(id: string, title: string): void {
   tableView.reset();
   chainView.reset();
   balanceView.reset();
+  assistantView.reset();
   hideOutside();
   endPlaytest("");
   void window.studio.stopPlaytest();
@@ -577,6 +581,7 @@ async function restoreOffered(): Promise<void> {
     placed = new Map();
     selected = null;
     balanceView.reset();
+  assistantView.reset();
     endPlaytest("");
     void window.studio.stopPlaytest();
   }
@@ -789,6 +794,7 @@ function renderGraph(): void {
   addChoiceButton.disabled = kind !== "choice";
   addEndingButton.disabled = graph === null;
   selection.textContent = selected === null ? "" : `Selected: ${selected}`;
+  assistantView.update(campaign, selected);
   for (const section of editor.querySelectorAll<HTMLElement>("section[data-node-id]")) {
     if (section.dataset.nodeId === selected) section.dataset.selected = "true";
     else delete section.dataset.selected;
@@ -948,6 +954,7 @@ function endPlaytest(message: string): void {
 function renderPlaytest(): void {
   // A batch, like a playtest, starts only for a checked revision without errors (invariant 12).
   balanceView.update(campaign, canStartPlaytest(campaign, currentFindings));
+  assistantView.update(campaign, selected);
   startButton.disabled = playing || !canStartPlaytest(campaign, currentFindings);
   startButton.textContent = playtest === null ? "Start playtest" : "Restart playtest";
   stopButton.disabled = playtest === null;

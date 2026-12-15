@@ -21,6 +21,11 @@ export const CHANNELS = {
   startBatch: "studio:start-batch",
   cancelBatch: "studio:cancel-batch",
   exportReport: "studio:export-report",
+  assistantSettings: "studio:assistant-settings",
+  saveAssistantSettings: "studio:save-assistant-settings",
+  assistantModels: "studio:assistant-models",
+  askAssistant: "studio:ask-assistant",
+  cancelAssistant: "studio:cancel-assistant",
 } as const;
 
 /** Messages the main process sends a window (`webContents.send`). */

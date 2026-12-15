@@ -97,6 +97,8 @@ export interface Settings {
   /** Most recent first, at most 10. */
   readonly recentFiles: readonly string[];
   readonly windowBounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  /** The assistant's model server and model. Absent until the author chooses one. */
+  readonly assistant?: AssistantSettings;
 }
 
 export interface Layout {
@@ -327,7 +329,60 @@ export type StudioError =
   | { readonly kind: "playtest"; readonly error: PlaytestError }
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
   | { readonly kind: "already-open"; readonly path: string }
-  | { readonly kind: "balance"; readonly error: BalanceError };
+  | { readonly kind: "balance"; readonly error: BalanceError }
+  | { readonly kind: "assistant"; readonly error: AssistantError };
+
+/** Where the assistant's model runs, and which model answers. */
+export interface AssistantSettings {
+  /** An `http` address on this machine; the models are listed at `<address>/models`. */
+  readonly address: string;
+  /** Null until the author picks one. */
+  readonly model: string | null;
+}
+
+export interface AssistantScene {
+  readonly id: string;
+  readonly text: string;
+  readonly choices: readonly { readonly id: string; readonly label: string; readonly goto: string }[];
+}
+
+export interface AssistantContext {
+  /** `catalog.title`. */
+  readonly campaignTitle: string;
+  readonly scene: AssistantScene;
+  /** What the model may change: "scene.text" and "choice.<choice id>.label", in document order. */
+  readonly targets: readonly string[];
+  readonly neighbours: readonly AssistantScene[];
+}
+
+export interface AssistantReply {
+  readonly reply: string;
+  readonly changes: readonly { readonly target: string; readonly text: string }[];
+}
+
+export interface AssistantTurn {
+  readonly sceneId: string;
+  readonly message: string;
+  readonly answer: AssistantReply;
+}
+
+/** What goes to the model. It holds only the selection and its neighbours (invariant 32). */
+export interface AssistantRequest {
+  readonly context: AssistantContext;
+  readonly turns: readonly AssistantTurn[];
+  readonly message: string;
+}
+
+export type AssistantError =
+  | { readonly kind: "not-local"; readonly what: "address" | "model" }
+  | { readonly kind: "unreachable"; readonly address: string }
+  | { readonly kind: "no-model"; readonly model: string | null }
+  | { readonly kind: "too-large" }
+  | { readonly kind: "busy" }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "timeout" }
+  | { readonly kind: "bad-answer"; readonly reason: "cut-short" | "not-in-form" | "unknown-target" }
+  | { readonly kind: "server"; readonly status: number; readonly message: string };
 
 /** The window side of `bridge`. S1 lands `openDialog`, `openPath` and `check`, S3 `save` and `onMenuCommand`, S4 the playtest calls, S5 `writeLayout`, S8 `saveAs`, S9 `writeRecovery` and `nextRecovery`, S10 `reloadFromDisk`, `restartChecks`, `onExternalChange` and `onOpenPath`; later slices add the rest. */
 export interface StudioApi {
@@ -369,4 +424,11 @@ export interface StudioApi {
   onBatchEvent(listener: (event: BatchEvent) => void): () => void;
   /** Asks where to write the report of the window's last batch. Null when the dialog is cancelled. */
   exportReport(report: BalanceReport): Promise<Result<{ readonly path: string } | null, StudioError>>;
+  assistantSettings(): Promise<Result<AssistantSettings, StudioError>>;
+  saveAssistantSettings(settings: AssistantSettings): Promise<Result<AssistantSettings, StudioError>>;
+  /** The models the server at `address` offers, leaving out cloud models. */
+  assistantModels(address: string): Promise<Result<readonly string[], StudioError>>;
+  /** One question; the window holds one at a time. */
+  askAssistant(request: AssistantRequest): Promise<Result<AssistantReply, StudioError>>;
+  cancelAssistant(): Promise<void>;
 }

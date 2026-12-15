@@ -1,0 +1,345 @@
+// The assistant view: the author asks about the selected scene, a model on this computer answers, and
+// what it proposes is shown beside what the scene says now. Nothing is applied until the author accepts,
+// and then it is one edit (invariants 30 and 34). Asking, cancelling, failing and discarding change nothing.
+import { applyOperations } from "../document/patch.js";
+import { assistantRequest, proposalOf, type Proposal } from "../document/assistant.js";
+import type { AssistantReply, AssistantSettings, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
+
+/**
+ * The errors `after` has that `before` does not: a finding is the same one if it has the same stage, code and place.
+ * An `internal` error is never the same one: it says the check did not run, not that the campaign is unchanged.
+ */
+export function newErrors(before: readonly Finding[], after: readonly Finding[]): Finding[] {
+  const key = (finding: Finding): string => `${finding.stage}|${finding.code ?? ""}|${finding.location?.pointer ?? ""}`;
+  const known = new Set(before.filter((finding) => finding.severity === "error").map(key));
+  return after.filter((finding) => finding.severity === "error" && (finding.stage === "internal" || !known.has(key(finding))));
+}
+
+/** What stands between a proposal and Accept: null when nothing does, else the reason, in words. */
+export function whyNotAccepted(asked: Revision, now: Revision | null, copy: "checking" | "unchecked" | readonly Finding[]): string | null {
+  if (now !== asked) return "The campaign changed after this was asked, so the proposal no longer fits it. Discard it and ask again.";
+  if (copy === "checking") return "Checking the changed copy…";
+  if (copy === "unchecked") return "Studio could not check the changed copy, so it is not offered.";
+  // An internal error means the check itself did not run (the engine host was lost), whatever the original showed.
+  if (copy.some((finding) => finding.stage === "internal" && finding.severity === "error")) return "Studio could not check the changed copy, so it is not offered.";
+  const [first] = copy;
+  if (first !== undefined) return `The changed copy would have an error the campaign does not have: ${first.message}`;
+  return null;
+}
+
+type Describe = (error: StudioError) => string;
+
+/** What the view holds of one question, from the moment it is sent. */
+interface Asked {
+  readonly revision: Revision;
+  readonly sceneId: string;
+  readonly document: PortableCampaign;
+  readonly message: string;
+}
+
+interface Shown {
+  readonly asked: Asked;
+  readonly proposal: Proposal;
+  /** The copy's check: pending, failed to run, or its new errors. */
+  copy: "checking" | "unchecked" | readonly Finding[];
+}
+
+export interface AssistantView {
+  /** The campaign and selected scene as they stand now. */
+  update(campaign: OpenCampaign | null, selected: string | null): void;
+  /** Another campaign is shown, or none: whatever was asked or proposed is dropped. */
+  reset(): void;
+}
+
+type Studio = Pick<StudioApi, "assistantSettings" | "saveAssistantSettings" | "assistantModels" | "askAssistant" | "cancelAssistant" | "check">;
+
+export function createAssistantView(studio: Studio, describeError: Describe, accept: (edit: Edit, revision: Revision) => void): AssistantView {
+  const element = <T extends HTMLElement>(id: string): T => {
+    const found = document.getElementById(id);
+    if (!found) throw new Error(`The page has no #${id}`);
+    return found as T;
+  };
+  const section = element<HTMLElement>("assistant");
+  const address = element<HTMLInputElement>("assistant-address");
+  const model = element<HTMLSelectElement>("assistant-model");
+  const refresh = element<HTMLButtonElement>("assistant-refresh");
+  const setup = element<HTMLParagraphElement>("assistant-setup");
+  const form = element<HTMLFormElement>("assistant-ask");
+  const message = element<HTMLTextAreaElement>("assistant-message");
+  const send = element<HTMLButtonElement>("assistant-send");
+  const cancel = element<HTMLButtonElement>("assistant-cancel");
+  const elapsed = element<HTMLSpanElement>("assistant-elapsed");
+  const status = element<HTMLParagraphElement>("assistant-status");
+  const leftOut = element<HTMLParagraphElement>("assistant-left-out");
+  const reply = element<HTMLParagraphElement>("assistant-reply");
+  const changes = element<HTMLTableElement>("assistant-changes");
+  const acceptButton = element<HTMLButtonElement>("assistant-accept");
+  const discard = element<HTMLButtonElement>("assistant-discard");
+  const reason = element<HTMLParagraphElement>("assistant-reason");
+
+  let campaign: OpenCampaign | null = null;
+  let selected: string | null = null;
+  let settings: AssistantSettings | null = null;
+  /** The models the server offers, or null when it could not be asked. */
+  let offered: readonly string[] | null = null;
+  let waiting: Asked | null = null;
+  let timer: number | null = null;
+  let shown: Shown | null = null;
+  /** Counts resets, so an answer for a campaign that has gone is dropped. */
+  let generation = 0;
+  let listing = 0;
+
+  const say = (text: string): void => {
+    status.textContent = text;
+  };
+  const stopTimer = (): void => {
+    if (timer !== null) window.clearInterval(timer);
+    timer = null;
+    elapsed.textContent = "";
+  };
+  const askable = (): boolean => campaign !== null && selected !== null && settings?.model !== undefined && settings.model !== null && waiting === null;
+  const render = (): void => {
+    const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
+    section.hidden = campaign === null || !hasScenes(campaign.document);
+    send.disabled = !askable() || !here;
+    cancel.disabled = waiting === null;
+    message.readOnly = false;
+    if (shown === null) {
+      acceptButton.disabled = true;
+      discard.disabled = true;
+      reason.textContent = "";
+    } else {
+      const why = whyNotAccepted(shown.asked.revision, campaign?.revision ?? null, shown.copy);
+      acceptButton.disabled = why !== null;
+      discard.disabled = false;
+      reason.textContent = why ?? "";
+    }
+  };
+  const clearProposal = (): void => {
+    shown = null;
+    reply.textContent = "";
+    leftOut.textContent = "";
+    changes.replaceChildren();
+  };
+  const row = (cells: readonly string[], cell: "td" | "th" = "td"): HTMLTableRowElement => {
+    const line = document.createElement("tr");
+    for (const text of cells) line.appendChild(document.createElement(cell)).textContent = text;
+    return line;
+  };
+
+  /** The setup line: what the author must do, or which models the server offers. */
+  const describeSetup = (problem: string | null): void => {
+    const where = settings?.address ?? address.value;
+    if (problem !== null) setup.textContent = problem;
+    else if (offered === null) setup.textContent = "";
+    else if (offered.length === 0) setup.textContent = `The model server at ${where} has no models. Pull one, then list the models again.`;
+    else if (settings === null || settings.model === null) setup.textContent = `Choose a model to ask. The model server at ${where} offers: ${offered.join(", ")}.`;
+    else setup.textContent = "";
+    if ((settings === null || settings.model === null) && problem === null && offered === null) setup.textContent = `Run a model server on this computer, then choose a model. Studio looks for one at ${where}.`;
+  };
+  const showModels = (): void => {
+    const chosen = settings?.model ?? null;
+    const names = [...(offered ?? [])];
+    if (chosen !== null && !names.includes(chosen)) names.push(chosen);
+    model.replaceChildren(new Option("Choose a model", ""), ...names.map((name) => new Option(name, name)));
+    model.value = chosen ?? "";
+  };
+  const listModels = async (): Promise<void> => {
+    const mine = ++listing;
+    const asked = address.value.trim();
+    let result: Awaited<ReturnType<StudioApi["assistantModels"]>>;
+    try {
+      result = await studio.assistantModels(asked);
+    } catch (error) {
+      if (mine === listing) {
+        offered = null;
+        showModels();
+        describeSetup(`Studio could not ask for the models: ${error instanceof Error ? error.message : String(error)}`);
+        render();
+      }
+      return;
+    }
+    if (mine !== listing) return;
+    offered = result.ok ? result.value : null;
+    showModels();
+    describeSetup(result.ok ? null : describeError(result.error));
+    render();
+  };
+  const remember = async (next: AssistantSettings): Promise<boolean> => {
+    let saved: Awaited<ReturnType<StudioApi["saveAssistantSettings"]>>;
+    try {
+      saved = await studio.saveAssistantSettings(next);
+    } catch (error) {
+      describeSetup(`Studio could not keep the choice: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+    if (!saved.ok) {
+      describeSetup(describeError(saved.error));
+      return false;
+    }
+    settings = saved.value;
+    address.value = saved.value.address;
+    return true;
+  };
+
+  const check = async (current: Shown): Promise<void> => {
+    const mine = generation;
+    const { asked, proposal } = current;
+    const copy = applyOperations(asked.document, proposal.edit.operations);
+    if (!copy.ok) {
+      current.copy = "unchecked";
+      render();
+      return;
+    }
+    let before: Awaited<ReturnType<StudioApi["check"]>>;
+    let after: Awaited<ReturnType<StudioApi["check"]>>;
+    try {
+      [before, after] = await Promise.all([studio.check(asked.document, asked.revision), studio.check(copy.value.document as PortableCampaign, asked.revision)]);
+    } catch {
+      before = after = { ok: false, error: { kind: "file", error: { kind: "io", path: "", code: "CHECK_FAILED" } } };
+    }
+    if (mine !== generation || shown !== current) return;
+    current.copy = before.ok && after.ok ? newErrors(before.value.findings, after.value.findings) : "unchecked";
+    render();
+  };
+
+  const ask = async (): Promise<void> => {
+    if (campaign === null || selected === null || waiting !== null || settings?.model === undefined || settings.model === null) return;
+    const text = message.value.trim();
+    if (text === "") {
+      say("Write what you want to ask first.");
+      return;
+    }
+    const built = assistantRequest(campaign.document, selected, [], text);
+    clearProposal();
+    if (!built.ok) {
+      say(describeError({ kind: "assistant", error: built.error }));
+      render();
+      return;
+    }
+    const asked: Asked = { revision: campaign.revision, sceneId: selected, document: campaign.document, message: text };
+    const mine = generation;
+    waiting = asked;
+    message.value = "";
+    leftOut.textContent = built.value.leftOut.sceneIds.length === 0 ? "" : `Left out to fit: ${built.value.leftOut.sceneIds.join(", ")}.`;
+    const began = Date.now();
+    const tick = (): void => {
+      elapsed.textContent = `${Math.floor((Date.now() - began) / 1000)} s`;
+    };
+    tick();
+    timer = window.setInterval(tick, 1000);
+    say("Waiting for the model…");
+    render();
+    let answer: Awaited<ReturnType<StudioApi["askAssistant"]>>;
+    try {
+      answer = await studio.askAssistant(built.value.request);
+    } catch (error) {
+      answer = { ok: false, error: { kind: "assistant", error: { kind: "server", status: 0, message: error instanceof Error ? error.message : String(error) } } };
+    }
+    if (mine !== generation) return;
+    waiting = null;
+    stopTimer();
+    if (!answer.ok) {
+      // Nothing was proposed, so the question goes back into the box for another try.
+      message.value = asked.message;
+      say(describeError(answer.error));
+      render();
+      return;
+    }
+    present(asked, answer.value);
+  };
+
+  const present = (asked: Asked, answer: AssistantReply): void => {
+    reply.textContent = answer.reply;
+    const proposal = proposalOf(asked.document, asked.sceneId, answer.changes);
+    if (proposal === null) {
+      say("The model answered without proposing a change to this scene.");
+      render();
+      return;
+    }
+    say("The model proposes this change. Nothing has been applied.");
+    changes.replaceChildren(row(["Text", "Now", "Proposed"], "th"), ...proposal.texts.map((text) => row([text.target, text.before, text.after])));
+    shown = { asked, proposal, copy: "checking" };
+    render();
+    void check(shown);
+  };
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void ask();
+  });
+  cancel.addEventListener("click", () => {
+    void studio.cancelAssistant();
+  });
+  discard.addEventListener("click", () => {
+    clearProposal();
+    say("Discarded. Nothing was changed.");
+    render();
+  });
+  acceptButton.addEventListener("click", () => {
+    const current = shown;
+    if (current === null || whyNotAccepted(current.asked.revision, campaign?.revision ?? null, current.copy) !== null) return;
+    clearProposal();
+    say("Applied as one change. Undo takes it back.");
+    accept(current.proposal.edit, current.asked.revision);
+    render();
+  });
+  refresh.addEventListener("click", () => void listModels());
+  address.addEventListener("change", () => {
+    void (async () => {
+      const kept = await remember({ address: address.value.trim(), model: settings?.model ?? null });
+      if (kept) await listModels();
+    })();
+  });
+  model.addEventListener("change", () => {
+    void (async () => {
+      if (!(await remember({ address: settings?.address ?? address.value.trim(), model: model.value === "" ? null : model.value }))) {
+        showModels();
+        return;
+      }
+      describeSetup(null);
+      render();
+    })();
+  });
+
+  void (async () => {
+    const loaded = await studio.assistantSettings().catch(() => null);
+    if (loaded?.ok) {
+      settings = loaded.value;
+      address.value = loaded.value.address;
+    }
+    showModels();
+    describeSetup(null);
+    render();
+    await listModels();
+  })();
+
+  return {
+    update(next, picked) {
+      campaign = next;
+      selected = picked;
+      render();
+    },
+    reset() {
+      generation++;
+      campaign = null;
+      selected = null;
+      const wasWaiting = waiting !== null;
+      waiting = null;
+      stopTimer();
+      clearProposal();
+      say("");
+      if (wasWaiting) void studio.cancelAssistant();
+      render();
+    },
+  };
+}
+
+function sceneIds(document: PortableCampaign): string[] {
+  const nodes = (document.campaign.content as { nodes?: unknown }).nodes;
+  return typeof nodes === "object" && nodes !== null ? Object.keys(nodes) : [];
+}
+
+function hasScenes(document: PortableCampaign): boolean {
+  return document.campaign.kindId === "story-graph";
+}

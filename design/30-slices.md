@@ -511,7 +511,7 @@ because what it shows decides their design (contract, *Unresolved*). The first a
 all three kinds.
 
 ## S25 — Ask for a change to a scene's text and accept it
-Status: todo
+Status: done
 Delivers: An author selects a scene, asks a model on their own machine about it or for new wording, sees the suggested
           text beside the old, and accepts or discards it.
 Touches: `document` (`assistantRequest`, `proposalOf`), `assistant` (new: `checkAddress`, `listModels`, `ask`),

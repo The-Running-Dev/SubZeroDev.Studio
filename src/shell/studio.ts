@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, webContents, type BaseWindow } from "electron";
 import { startEngineHost } from "../engine-host/client.js";
 import { startBatchProcess } from "../experiment/client.js";
+import { ask, listModels } from "../assistant/index.js";
 import { CHANNELS, EVENTS } from "../bridge/channels.js";
 import { asLayout, writeLayout } from "../files/layout.js";
 import { recoveryFiles } from "../files/recovery.js";
@@ -27,6 +28,7 @@ import type {
   Script,
   StudioError,
 } from "../shared/contract.js";
+import { Assistants } from "./assistants.js";
 import { Batches } from "./batches.js";
 import { discardPrompt, unsavedName } from "./close.js";
 import { restartingEngineHost, type RestartingEngineHost } from "./engine.js";
@@ -90,7 +92,9 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
       ),
     );
   };
-  const recent = new RecentFiles(settingsFiles(join(app.getPath("userData"), "settings.json")), showMenu);
+  const settings = settingsFiles(join(app.getPath("userData"), "settings.json"));
+  const recent = new RecentFiles(settings, showMenu);
+  const assistants = new Assistants(settings, { listModels, ask: (chosen, request, signal) => ask(chosen, request, signal) });
   showMenu([]);
   void recent.load();
 
@@ -115,6 +119,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
       // A playtest belongs to the campaign it started from; another campaign ends it.
       await gate.stop(windowId);
       batches.stop(windowId);
+      assistants.stop(windowId);
       return opened;
     }
     // A recent file that is gone leaves the list.
@@ -221,6 +226,11 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     const written = await writeReport(path, { ...report, request: { ...report.request, included: played.value } });
     return written.ok ? { ok: true, value: { path } } : { ok: false, error: { kind: "file", error: written.error } };
   });
+  ipcMain.handle(CHANNELS.assistantSettings, () => assistants.settings());
+  ipcMain.handle(CHANNELS.saveAssistantSettings, (_event, settings: unknown) => assistants.save(settings));
+  ipcMain.handle(CHANNELS.assistantModels, (event, address: unknown) => assistants.models(event.sender.id, address));
+  ipcMain.handle(CHANNELS.askAssistant, (event, request: unknown) => assistants.ask(event.sender.id, request));
+  ipcMain.handle(CHANNELS.cancelAssistant, (event) => assistants.cancel(event.sender.id));
   ipcMain.handle(CHANNELS.writeLayout, (event, layout: unknown): Promise<Result<void, StudioError>> => saveLayout(files.pathOf(event.sender.id), layout));
   ipcMain.handle(CHANNELS.writeRecovery, async (event, document: unknown, campaignPath: unknown): Promise<Result<void, StudioError>> => {
     // The recovery files check the document's shape.
@@ -265,6 +275,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<Studio> 
     outside.closed(windowId);
     void gate.closed(windowId);
     batches.stop(windowId);
+    assistants.stop(windowId);
     // A window closes clean or discarded: either way its recovery copies go.
     closing = recovery.closed(windowId).catch((error: unknown) => console.error(error));
   });

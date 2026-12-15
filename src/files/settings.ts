@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import type { FileError, Result, Settings } from "../shared/contract.js";
+import type { AssistantSettings, FileError, Result, Settings } from "../shared/contract.js";
 import { fileError } from "./open.js";
 import { samePath } from "./paths.js";
 import type { SaveFileSystem } from "./save.js";
@@ -18,6 +18,8 @@ export interface SettingsFiles {
    */
   readStoredSettings(): Promise<Settings | null | "unreadable">;
   writeSettings(settings: Settings): Promise<Result<void, FileError>>;
+  /** Runs a read-then-write of the settings alone: no other `exclusive` run overlaps it, so neither loses the other's change. */
+  exclusive<T>(run: () => Promise<T>): Promise<T>;
 }
 
 export interface SettingsFileOptions {
@@ -40,6 +42,8 @@ export function settingsFiles(path: string, options: SettingsFileOptions = {}): 
   const fileSystem = options.fileSystem ?? nodeFileSystem;
   /** The write in progress; the next waits for it, so writes land in the order asked. */
   let queue: Promise<unknown> = Promise.resolve();
+  /** The read-then-write in progress. */
+  let exclusiveQueue: Promise<unknown> = Promise.resolve();
 
   async function readStoredSettings(): Promise<Settings | null | "unreadable"> {
     let text: string;
@@ -62,6 +66,12 @@ export function settingsFiles(path: string, options: SettingsFileOptions = {}): 
     },
 
     readStoredSettings,
+
+    exclusive<T>(run: () => Promise<T>): Promise<T> {
+      const next = exclusiveQueue.then(run, run);
+      exclusiveQueue = next;
+      return next;
+    },
 
     writeSettings(settings) {
       const run = async (): Promise<Result<void, FileError>> => {
@@ -88,12 +98,21 @@ export function asSettings(value: unknown): Settings | null {
   if (!isObject(value) || value.studioSettings !== 1) return null;
   const { recentFiles, windowBounds } = value;
   if (!Array.isArray(recentFiles) || !recentFiles.every((path) => typeof path === "string")) return null;
-  const settings: Settings = { studioSettings: 1, recentFiles: recentFiles as string[] };
+  // The assistant choice is optional and kept only when whole; a wrong shape is ignored, not an error.
+  const assistant = asAssistantSettings(value.assistant);
+  const settings: Settings = { studioSettings: 1, recentFiles: recentFiles as string[], ...(assistant === null ? {} : { assistant }) };
   if (!("windowBounds" in value)) return settings;
   if (!isObject(windowBounds)) return null;
   const { x, y, width, height } = windowBounds;
   if (![x, y, width, height].every((n) => typeof n === "number" && Number.isFinite(n))) return null;
   return { ...settings, windowBounds: { x: x as number, y: y as number, width: width as number, height: height as number } };
+}
+
+/** The value as the assistant's settings, or null when it is not them. */
+export function asAssistantSettings(value: unknown): AssistantSettings | null {
+  if (!isObject(value) || typeof value.address !== "string") return null;
+  if (value.model !== null && typeof value.model !== "string") return null;
+  return { address: value.address, model: value.model };
 }
 
 /** The settings with `path` first among the recent files, listed once, and at most `RECENT_LIMIT` of them. */
