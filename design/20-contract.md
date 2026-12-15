@@ -72,6 +72,24 @@ Each one names the module that keeps it, and each can be checked by an assertion
     the script. — `experiment`
 29. **Measurements are not findings.** Nothing balancing produces is a `Finding` or changes
     whether a campaign may be saved or played. — `ui`
+30. **The assistant proposes only.** Asking, answering, cancelling, failing or discarding leaves
+    `document`, `revision`, `dirty`, the undo history and the campaign file as they were. — `ui`
+31. **Accepting a proposal is one edit on its own base.** A proposal is applied only through
+    `applyEdit`, only while the current revision equals its `baseRevision`, and only after a check of
+    the copy gave no error finding that the current findings lack. — `ui`
+32. **Only the selection and its neighbours are sent.** Every string of the campaign in an
+    `AssistantRequest`'s `context` is the campaign's title, or belongs to the selected scene or to a
+    scene one edge from it. Its `turns` are all about the selected scene. — `document`
+33. **Requests are bounded.** An `AssistantRequest` is at most `MAX_REQUEST_BYTES` as UTF-8 JSON.
+    `document` builds none larger and `assistant` sends none larger. — `document`, `assistant`
+34. **The model server is on this machine.** `assistant` opens a connection only to an `http` address
+    whose host is `127.0.0.1`, `localhost` or `[::1]`, follows no redirect, and asks for no model whose
+    tag is `cloud` or ends in `-cloud`. — `assistant`
+35. **The model names targets, not paths.** A proposal changes only the text of targets listed in the
+    request it answers. An answer that names any other target, or one target twice, proposes nothing.
+    — `assistant`
+36. **Conversations are not kept.** No message, answer or proposal is written to disk or to a log.
+    — `ui`, `assistant`
 
 ## Public surface
 
@@ -230,6 +248,65 @@ uses, in document order. It is empty for every kind but `world-graph`.
 - None of these checks a placement, a terrain or an edge against the engine's rules (invariant
   11). A map, scenario or pointer that is not in the document gives an `Edit` whose application
   returns `path-not-found`.
+
+The assistant's request and the edit its answer becomes:
+
+```ts
+const MAX_REQUEST_BYTES = 6000;
+
+interface AssistantScene {
+  readonly id: string;
+  readonly text: string;
+  readonly choices: readonly { readonly id: string; readonly label: string; readonly goto: string }[];
+}
+interface AssistantContext {
+  readonly campaignTitle: string;        // `catalog.title`
+  readonly scene: AssistantScene;
+  readonly targets: readonly string[];   // "scene.text" and "choice.<choice id>.label", in document order
+  readonly neighbours: readonly AssistantScene[];
+}
+interface AssistantReply {
+  readonly reply: string;
+  readonly changes: readonly { readonly target: string; readonly text: string }[];
+}
+interface AssistantTurn {
+  readonly sceneId: string;
+  readonly message: string;
+  readonly answer: AssistantReply;
+}
+interface AssistantRequest {
+  readonly context: AssistantContext;
+  readonly turns: readonly AssistantTurn[]; // oldest first
+  readonly message: string;
+}
+interface BuiltRequest {
+  readonly request: AssistantRequest;
+  readonly leftOut: { readonly sceneIds: readonly string[]; readonly turns: number };
+}
+
+function assistantRequest(
+  document: PortableCampaign,
+  sceneId: string,
+  turns: readonly AssistantTurn[],
+  message: string,
+): Result<BuiltRequest, { readonly kind: "too-large" }>;
+
+interface ProposedText { readonly target: string; readonly at: string; readonly before: string; readonly after: string }
+interface Proposal { readonly edit: Edit; readonly texts: readonly ProposedText[] }
+
+function proposalOf(document: PortableCampaign, sceneId: string, changes: AssistantReply["changes"]): Proposal | null;
+```
+
+- `assistantRequest` always includes the title, the selected scene, its targets and the message, and
+  returns `too-large` when those alone pass `MAX_REQUEST_BYTES`. It then adds neighbours in document
+  order, each if it fits, then the turns whose `sceneId` is the selected scene, newest first, until
+  one does not fit.
+- A neighbour is a scene of this document joined to the selected one by an edge of the story
+  projection, in either direction. A scene of an included campaign is not one.
+- A choice whose id another choice of the scene also has gives no target.
+- `proposalOf` takes the document the request was built from. It drops a change whose text is the
+  text already there and returns `null` when none is left. Its edit is the `setText` edits joined
+  into one, labelled `Apply the assistant's changes to <scene id>`.
 
 ### Shared result and finding types
 
@@ -426,6 +503,32 @@ Runs are emitted seed by seed, base before candidate. `experiment` never emits `
 `shell` does, after killing the process. Each of its messages within a run resets the 30-second
 time budget that `shell` watches.
 
+### `assistant`
+
+Runs in the main process. It imports the request types from `document`, type only.
+
+```ts
+interface AssistantSettings {
+  readonly address: string;              // the server's base address, "http://127.0.0.1:11434/v1" by default
+  readonly model: string | null;         // null until the author has chosen one
+}
+
+function checkAddress(address: string): Result<string, AssistantError>;
+function listModels(address: string, signal: AbortSignal): Promise<Result<readonly string[], AssistantError>>;
+function ask(settings: AssistantSettings, request: AssistantRequest, signal: AbortSignal):
+  Promise<Result<AssistantReply, AssistantError>>;
+```
+
+- `listModels` reads `GET <address>/models` and leaves out the models invariant 34 refuses.
+- `ask` sends one `POST <address>/chat/completions` with `stream: true`, a limit of 1,024 answer
+  tokens and a `json_schema` response format built from the request: `reply`, a string, and
+  `changes`, whose `target` is one of the request's `targets`. It checks the finished answer against
+  the same rules itself, because not every server enforces the format.
+- `ask` sends the campaign's text as data under fixed instructions. Text in a campaign that reads
+  like an instruction can at most change the words of an answer (invariant 35).
+- Aborting the signal closes the connection and gives `cancelled`. Five minutes with nothing
+  received gives `timeout`. Nothing is sent a second time.
+
 ### `bridge`: `StudioApi`
 
 The only object a window can call. Every method returns a `Result`; none throws across the
@@ -455,6 +558,11 @@ interface StudioApi {
   cancelBatch(batchId: string): Promise<void>;
   onBatchEvent(listener: (event: BatchEvent) => void): () => void;
   exportReport(report: BalanceReport): Promise<Result<{ readonly path: string } | null, StudioError>>; // null: dialog cancelled
+  assistantSettings(): Promise<Result<AssistantSettings, StudioError>>;
+  saveAssistantSettings(settings: AssistantSettings): Promise<Result<void, StudioError>>;
+  assistantModels(address: string): Promise<Result<readonly string[], StudioError>>;
+  askAssistant(request: AssistantRequest): Promise<Result<AssistantReply, StudioError>>;
+  cancelAssistant(): Promise<void>;      // the pending askAssistant answers `cancelled`
 }
 
 interface RecoveryAnswer {
@@ -478,10 +586,14 @@ type MenuCommand =
   | "start-playtest" | "stop-playtest" | "close";
 ```
 
+A proposal is checked with `check`, given the copy and its `baseRevision`. The window keeps that answer
+with the proposal; it never becomes the campaign's own findings.
+
 ### `shell`
 
 `shell` exports nothing for other modules. Its behaviour is bound by invariants 12 and 14 and
-by the control flow in the design.
+by the control flow in the design. It holds at most one `ask` per window, with the saved settings,
+and aborts it when the window closes or opens another campaign.
 
 ## Persisted schemas
 
@@ -526,10 +638,13 @@ interface Settings {
   readonly studioSettings: 1;
   readonly recentFiles: readonly string[];  // most recent first, at most 10
   readonly windowBounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly assistant?: AssistantSettings;
 }
 ```
 
-A missing or unreadable settings file gives the defaults: no recent files and default bounds.
+A missing or unreadable settings file gives the defaults: no recent files, default bounds, and the
+assistant's default address with no model. An `assistant` field of another shape is ignored and the
+rest of the file is kept.
 
 ### Balance report — `<name>.balance.json`, written only on export
 
@@ -647,6 +762,33 @@ type BalanceError =
 | `engine-failed` | Building the campaign for a batch throws | No | Show the message |
 | `process-lost` | The batch's process exits without finishing | Yes, by the author | Keep the records received; offer to start again |
 
+### `assistant` — `AssistantError`
+
+```ts
+type AssistantError =
+  | { readonly kind: "not-local"; readonly what: "address" | "model" }
+  | { readonly kind: "unreachable"; readonly address: string }
+  | { readonly kind: "no-model"; readonly model: string | null }
+  | { readonly kind: "too-large" }
+  | { readonly kind: "busy" }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "timeout" }
+  | { readonly kind: "bad-answer"; readonly reason: "cut-short" | "not-in-form" | "unknown-target" }
+  | { readonly kind: "server"; readonly status: number; readonly message: string };
+```
+
+| Error | Raised when | Retryable | Caller does |
+|---|---|---|---|
+| `not-local` | The address or the model is one invariant 34 refuses | No | Say which, and open the assistant's settings |
+| `unreachable` | The connection is refused, or breaks before the answer ends | Yes, by the author | Say that no server answers at the address |
+| `no-model` | No model is chosen, or the server answers 404 for it | No | Open the settings with the models listed |
+| `too-large` | The request is over `MAX_REQUEST_BYTES` | No | Say that the scene is too long for the assistant |
+| `busy` | The window already has a question open | Yes, after it ends | Offer to cancel it |
+| `cancelled` | The author cancelled, or the window moved on | Yes | Put the message back in the box |
+| `timeout` | Five minutes passed with nothing received | Yes, by the author | Say that the model stopped answering |
+| `bad-answer` | The answer hit the token limit, is not the required JSON, or breaks invariant 35 | Yes, by the author | Say that the answer could not be used; offer to ask again |
+| `server` | The server answers any other error status, a redirect included | As the author judges | Show its message |
+
 ### `bridge` — `StudioError`
 
 ```ts
@@ -654,6 +796,7 @@ type StudioError =
   | { readonly kind: "file"; readonly error: FileError }
   | { readonly kind: "playtest"; readonly error: PlaytestError }
   | { readonly kind: "balance"; readonly error: BalanceError }
+  | { readonly kind: "assistant"; readonly error: AssistantError }
   | { readonly kind: "not-a-campaign"; readonly findings: readonly Finding[] }
   | { readonly kind: "already-open"; readonly path: string };
 ```
@@ -663,6 +806,7 @@ type StudioError =
 | `file` | A `files` call failed | As the wrapped error | As the wrapped error |
 | `playtest` | An `engine-host` playtest call failed | As the wrapped error | As the wrapped error |
 | `balance` | Starting a batch failed | As the wrapped error | As the wrapped error |
+| `assistant` | An `assistant` call failed | As the wrapped error | As the wrapped error |
 | `not-a-campaign` | Opening a file whose parse or schema stage has errors | No | Show the findings in a read-only list |
 | `already-open` | Opening a path that another window holds | No | Nothing; `shell` has focused that window |
 
@@ -676,8 +820,9 @@ The design does not yet determine these signatures:
 2. **Simulation table descriptors.** `TableProjection` names a table by pointer; the form's
    column types, enums and references come from the vendored schema. The shape of the
    descriptor that the form generator reads is decided in `/plan`.
-3. **The AI assistant.** A later tool. Its surface is not designed here; the contract commits it
-   only to `Edit` and `EngineHost`.
+3. **The AI assistant beyond a story's text.** The surface above covers text changes to one story
+   scene. What a request and an answer hold for structural story changes, for simulations and for
+   worlds is designed after S25, and may extend `AssistantContext`, `AssistantReply` and `proposalOf`.
 4. **Kind adapters.** How each adapter derives parameter values from a kind's projection, the
    metric ids, and which view field each reads are pinned by test for each kind against engine 0.19.2
    (S17, S18, S19).
