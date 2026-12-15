@@ -45,6 +45,13 @@ jobs:
       cache: npm
       pre-build: ./build/Initialize-ElectronSandbox.ps1
       post-package: ./build/Test-Package.ps1
+      # Not the library's `out/latest*.yml`: macOS does not self-update, so its `latest-mac.yml` stays out.
+      artifacts: |
+        out/*.exe
+        out/*.AppImage
+        out/*.dmg
+        out/latest.yml
+        out/latest-linux.yml
       artifact-name: studio
       expected-files: 5
       update-metadata: |
