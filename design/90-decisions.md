@@ -537,3 +537,11 @@ Context: `check.yml` and `release.yml` were written inline, though GameEngine, S
 Chosen: `check.yml` runs the shared `node-ci.yml@v2`, with the whitespace, Markdown-link and Electron-sandbox checks as repository scripts in `build/` and `test:ci` for the virtual display; a `Check` job on `needs-gate` keeps the one check name the branch ruleset requires. `release.yml` uses `assert-tag-version` for the tag and `github-release` (created as a draft, then published) for the release. The three-platform package, install and update smoke steps stay in the workflow: no shared workflow builds an Electron app.
 
 Rejected: Renaming the required check to `ci / Result`, which edits the ruleset. Moving the Electron packaging into the library now, which is a template of its own.
+
+### 2026-12-15 — Electron packaging moves into the shared templates
+
+Context: the previous entry kept the three-platform package, install and update smoke steps inline in `release.yml`, because no shared workflow built an Electron app. GitHub-ActionTemplates 2.7.0 now has `electron-package.yml`, with `release-files` and `publish-release`, built for this workflow.
+
+Chosen: `release.yml` is one caller job on `electron-package.yml@v2`. The install, smoke, no-feed, next-version and update checks are `build/Test-Package.ps1`, run on each runner after packaging; the Ubuntu sandbox setup is `build/Initialize-ElectronSandbox.ps1`, run before it. The library checks the five files and the `latest.yml` and `latest-linux.yml` versions, creates the release as a draft with every file, then publishes it. The triggers, the artifact name `studio-<OS>` and the release title stay in the caller. This supersedes "the Electron packaging stays inline" in the entry above.
+
+Rejected: Keeping the steps inline, which leaves Studio the one repository with its own release plumbing.

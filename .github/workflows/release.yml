@@ -4,9 +4,13 @@ name: Release
 # it built, opens Hollow Moon in it, and checks that it gets the next version (S13): on Windows and
 # Linux it downloads a package one patch higher from a test feed and installs it on quit; on macOS it
 # shows where to download it. A `v<semver>` tag then attaches the three, with the update metadata
-# Windows and Linux read (`latest.yml`, `latest-linux.yml`), to a GitHub release for that tag. Any other run (a pull request that changes the packaging, or a manual run) builds and
-# checks the packages and publishes nothing. No step needs a signing secret: the macOS app is
-# ad-hoc signed and the others are unsigned.
+# Windows and Linux read (`latest.yml`, `latest-linux.yml`), to a GitHub release for that tag. Any
+# other run (a pull request that changes the packaging, or a manual run) builds and checks the
+# packages and publishes nothing. No step needs a signing secret: the macOS app is ad-hoc signed and
+# the others are unsigned.
+#
+# The shared `electron-package.yml` does the packaging and the release; the checks of the packages are
+# build/Test-Package.ps1, and the one setup they need is build/Initialize-ElectronSandbox.ps1.
 
 on:
   push:
@@ -14,6 +18,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - build/Test-Package.ps1
       - electron-builder.yml
       - .github/workflows/release.yml
       - package.json
@@ -31,176 +36,18 @@ concurrency:
 
 jobs:
   package:
-    name: Package (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-
-      # The packages are named from package.json's version, so a tag that disagrees would publish
-      # files that contradict the release they are attached to. Does nothing outside a tag build.
-      - uses: The-Running-Dev/GitHub-ActionTemplates/actions/assert-tag-version@v2
-        with:
-          manifest: package.json
-
-      - name: Install
-        run: npm ci
-
-      - name: Package
-        run: npm run package
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-          # electron-builder skips signing in pull-request builds unless told otherwise; the macOS
-          # signature here is ad-hoc and needs no secret, and a pull request must check what a tag
-          # would publish.
-          CSC_FOR_PULL_REQUEST: "true"
-
-      - name: Install the package (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $installer = Get-ChildItem out -Filter '*.exe' | Where-Object Name -NotLike '*uninstaller*' | Select-Object -First 1
-          $target = Join-Path $env:RUNNER_TEMP 'studio'
-          Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$target" -Wait
-          $executable = Join-Path $target 'SubZeroDev Studio.exe'
-          if (-not (Test-Path $executable)) { throw "The installer left no $executable" }
-          "STUDIO_EXECUTABLE=$executable" >> $env:GITHUB_ENV
-
-      # Ubuntu blocks the unprivileged user namespaces Electron's sandbox needs. The AppImage runs from
-      # a copy: updating it replaces the file, and `out` keeps the one the release attaches.
-      - name: Install the package (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          mkdir -p "$RUNNER_TEMP/studio"
-          cp out/*.AppImage "$RUNNER_TEMP/studio/"
-          appimage="$(ls "$RUNNER_TEMP"/studio/*.AppImage)"
-          chmod +x "$appimage"
-          echo "STUDIO_EXECUTABLE=$appimage" >> "$GITHUB_ENV"
-
-      - name: Mount the package and check its signature (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          dmg="$(ls out/*.dmg)"
-          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/studio"
-          app="$RUNNER_TEMP/studio/SubZeroDev Studio.app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          codesign --display --verbose=2 "$app" 2>&1 | tee "$RUNNER_TEMP/codesign.txt"
-          grep -q '^Signature=adhoc' "$RUNNER_TEMP/codesign.txt"
-          archs="$(lipo -archs "$app/Contents/MacOS/SubZeroDev Studio")"
-          echo "Architectures: $archs"
-          case " $archs " in *" x86_64 "*) ;; *) echo "::error::The app has no x86_64 slice."; exit 1 ;; esac
-          case " $archs " in *" arm64 "*) ;; *) echo "::error::The app has no arm64 slice."; exit 1 ;; esac
-          echo "STUDIO_EXECUTABLE=$app/Contents/MacOS/SubZeroDev Studio" >> "$GITHUB_ENV"
-
-      - name: Open Hollow Moon in the packaged app
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a npm run smoke:packaged -- --executable "$STUDIO_EXECUTABLE"
-          else
-            npm run smoke:packaged -- --executable "$STUDIO_EXECUTABLE"
-          fi
-
-      # S13.4: an update feed that cannot be reached leaves Studio working, and is logged.
-      - name: Open Hollow Moon with no update feed
-        shell: bash
-        run: |
-          run=(node scripts/smoke-update.ts --executable "$STUDIO_EXECUTABLE" --expect failure)
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "${run[@]}"; else "${run[@]}"; fi
-
-      # The next version is one patch up; `out-update` holds its package and update metadata, built
-      # from the same `dist` as the package under test.
-      - name: Build the next version
-        shell: bash
-        run: |
-          next="$(node -p "const [major, minor, patch] = require('./package.json').version.split(/[.+-]/); [major, minor, Number(patch) + 1].join('.')")"
-          echo "STUDIO_NEXT=$next" >> "$GITHUB_ENV"
-          if [ "$RUNNER_OS" != macOS ]; then
-            npx electron-builder --publish never -c.extraMetadata.version="$next" -c.directories.output=out-update
-            ls out-update
-          fi
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-
-      # S13.2 and S13.3. On Linux the update writes the new AppImage beside the old one, under its own
-      # name, and removes the old one.
-      - name: Get the next version
-        shell: bash
-        run: |
-          case "$RUNNER_OS" in
-            Windows)
-              node scripts/smoke-update.ts --executable "$STUDIO_EXECUTABLE" --expect install --version "$STUDIO_NEXT" --feed out-update ;;
-            Linux)
-              installed="$(dirname "$STUDIO_EXECUTABLE")/$(basename "$(ls out-update/*.AppImage)")"
-              xvfb-run -a node scripts/smoke-update.ts --executable "$STUDIO_EXECUTABLE" --expect install --version "$STUDIO_NEXT" --feed out-update --installed "$installed" ;;
-            macOS)
-              node scripts/smoke-update.ts --executable "$STUDIO_EXECUTABLE" --expect notice --version "$STUDIO_NEXT" ;;
-          esac
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: studio-${{ runner.os }}
-          path: |
-            out/*.exe
-            out/*.AppImage
-            out/*.dmg
-            out/latest.yml
-            out/latest-linux.yml
-          if-no-files-found: error
-
-  release:
-    name: Release
-    needs: package
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: Package
     permissions:
       contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: packages
-          merge-multiple: true
-
-      # Windows and Linux read the latest release's update metadata to decide whether to update, so
-      # it must name the tagged version, and all five files must be there.
-      - name: Check the packages
-        run: |
-          ls -l packages
-          test "$(ls packages | wc -l)" -eq 5
-          for metadata in latest.yml latest-linux.yml; do
-            grep -qx "version: ${GITHUB_REF_NAME#v}" "packages/$metadata" || { echo "::error::$metadata does not name ${GITHUB_REF_NAME#v}."; exit 1; }
-          done
-
-      # The release is created as a draft with every file, then published, so a failed upload never
-      # leaves a public release with some packages missing. A tag with a pre-release part
-      # (v1.0.0-rc.1) is published as a pre-release, which the README's "latest release" link skips.
-      - id: release
-        uses: The-Running-Dev/GitHub-ActionTemplates/actions/github-release@v2
-        with:
-          files: packages/*
-          title: SubZeroDev Studio ${{ github.ref_name }}
-          draft: true
-
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+    uses: The-Running-Dev/GitHub-ActionTemplates/.github/workflows/electron-package.yml@v2
+    with:
+      node-version: "24"
+      cache: npm
+      pre-build: ./build/Initialize-ElectronSandbox.ps1
+      post-package: ./build/Test-Package.ps1
+      artifact-name: studio
+      expected-files: 5
+      update-metadata: |
+        latest.yml
+        latest-linux.yml
+      release-title: SubZeroDev Studio ${{ github.ref_name }}
