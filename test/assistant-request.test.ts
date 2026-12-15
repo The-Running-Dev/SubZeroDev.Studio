@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vitest";
+import { MAX_REQUEST_BYTES, assistantRequest, proposalOf } from "../src/document/assistant.ts";
+import { graphs } from "../src/document/graph.ts";
+import { applyEdit, openCampaign, undo } from "../src/document/index.ts";
+import type { AssistantTurn, PortableCampaign } from "../src/shared/contract.ts";
+import { readHollowMoon } from "./support.ts";
+
+const moon = (): PortableCampaign => readHollowMoon() as unknown as PortableCampaign;
+const bytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).length;
+const nodesOf = (document: PortableCampaign) => (document.campaign.content as { nodes: Record<string, { textKey: string; choices?: { id: string; labelKey: string; goto: string }[] }> }).nodes;
+
+describe("assistantRequest", () => {
+  it("S25.2: holds the title, the scene, the scenes one edge away and the message, and no string only another scene has", () => {
+    const document = moon();
+    const built = assistantRequest(document, "quarry-wave", [], "Make it darker");
+    if (!built.ok) throw new Error("too large");
+    const { request } = built.value;
+    expect(request.context.campaignTitle).toBe("Hollow Moon");
+    expect(request.context.scene.id).toBe("quarry-wave");
+    expect(request.context.scene.text).toBe(document.strings[nodesOf(document)["quarry-wave"]!.textKey]);
+    expect(request.message).toBe("Make it darker");
+    expect(request.turns).toEqual([]);
+    expect(request.context.targets[0]).toBe("scene.text");
+    expect(request.context.targets).toContain("choice.use-potion.label");
+
+    const story = graphs(document).find((graph) => graph.kind === "story")!;
+    const joined = new Set(story.edges.flatMap((edge) => (edge.from === "quarry-wave" ? [edge.to] : edge.to === "quarry-wave" ? [edge.from] : [])));
+    joined.delete("quarry-wave");
+    const sent = request.context.neighbours.map((scene) => scene.id);
+    expect(new Set([...sent, ...built.value.leftOut.sceneIds])).toEqual(joined);
+    expect(sent).toEqual(story.nodes.map((node) => node.id).filter((id) => sent.includes(id)));
+
+    const text = JSON.stringify(request);
+    const near = new Set(["quarry-wave", ...joined]);
+    let checked = 0;
+    for (const [id, node] of Object.entries(nodesOf(document))) {
+      if (near.has(id)) continue;
+      const own = document.strings[node.textKey];
+      if (own === undefined || own.length < 20) continue;
+      expect(text).not.toContain(own);
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(50);
+  });
+
+  it("S25.3: every Hollow Moon scene is at most 6,000 bytes, or too-large and nothing is built; what was left out is named", () => {
+    const document = moon();
+    let leftOut = 0;
+    let tooLarge = 0;
+    for (const id of Object.keys(nodesOf(document))) {
+      const built = assistantRequest(document, id, [], "Rewrite this");
+      if (!built.ok) {
+        expect(built.error.kind).toBe("too-large");
+        tooLarge += 1;
+        continue;
+      }
+      expect(bytes(built.value.request)).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
+      const story = graphs(document).find((graph) => graph.kind === "story")!;
+      const joined = new Set(story.edges.flatMap((edge) => (edge.from === id ? [edge.to] : edge.to === id ? [edge.from] : [])));
+      joined.delete(id);
+      const sent = built.value.request.context.neighbours.map((scene) => scene.id);
+      expect(new Set([...sent, ...built.value.leftOut.sceneIds])).toEqual(joined);
+      leftOut += built.value.leftOut.sceneIds.length;
+    }
+    expect(leftOut).toBeGreaterThan(0);
+    expect(tooLarge).toBeGreaterThanOrEqual(0);
+  });
+
+  it("S25.3: a scene whose own text passes the limit is too-large", () => {
+    const document = moon();
+    const key = nodesOf(document)["quarry-wave"]!.textKey;
+    const big = { ...document, strings: { ...document.strings, [key]: "x".repeat(MAX_REQUEST_BYTES) } } as PortableCampaign;
+    const built = assistantRequest(big, "quarry-wave", [], "Shorten");
+    expect(built).toEqual({ ok: false, error: { kind: "too-large" } });
+  });
+
+  it("measures bytes, not characters", () => {
+    const document = moon();
+    const key = nodesOf(document)["quarry-wave"]!.textKey;
+    const wide = { ...document, strings: { ...document.strings, [key]: "é".repeat(2900) } } as PortableCampaign;
+    const built = assistantRequest(wide, "quarry-wave", [], "m");
+    if (built.ok) expect(bytes(built.value.request)).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
+    expect(built.ok).toBe(false);
+  });
+
+  it("adds the scene's earlier turns newest first while they fit, and counts the rest", () => {
+    const document = moon();
+    const turn = (n: number, sceneId = "quarry-wave"): AssistantTurn => ({ sceneId, message: `ask ${n} ${"m".repeat(400)}`, answer: { reply: `ok ${n}`, changes: [] } });
+    const turns = [turn(1), turn(2, "elsewhere"), turn(3), turn(4), turn(5), turn(6), turn(7), turn(8)];
+    const built = assistantRequest(document, "quarry-wave", turns, "now");
+    if (!built.ok) throw new Error("too large");
+    const kept = built.value.request.turns;
+    expect(kept.every((each) => each.sceneId === "quarry-wave")).toBe(true);
+    expect(kept.map((each) => each.answer.reply)).toEqual(["ok 1", "ok 3", "ok 4", "ok 5", "ok 6", "ok 7", "ok 8"].slice(-kept.length));
+    expect(kept.length + built.value.leftOut.turns).toBe(7);
+    expect(bytes(built.value.request)).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
+  });
+
+  it("gives no target to a choice whose id another choice of the scene also has", () => {
+    const document = moon();
+    const nodes = nodesOf(document);
+    const choices = nodes["quarry-wave"]!.choices!;
+    const doubled = {
+      ...document,
+      campaign: { ...document.campaign, content: { ...document.campaign.content, nodes: { ...nodes, "quarry-wave": { ...nodes["quarry-wave"], choices: [...choices, { ...choices[0]! }] } } } },
+    } as unknown as PortableCampaign;
+    const built = assistantRequest(doubled, "quarry-wave", [], "m");
+    if (!built.ok) throw new Error("too large");
+    expect(built.value.request.context.targets).not.toContain(`choice.${choices[0]!.id}.label`);
+    expect(built.value.request.context.targets).toContain("choice.use-potion.label");
+  });
+});
+
+describe("proposalOf", () => {
+  it("S25.4: new text for the scene and one choice shows old and new for both, and accepting changes exactly those two strings in one undo step", () => {
+    const document = moon();
+    const campaign = openCampaign("hollow-moon.campaign.json", document, "digest");
+    const node = nodesOf(document)["quarry-wave"]!;
+    const proposal = proposalOf(document, "quarry-wave", [
+      { target: "scene.text", text: "The quarry floor shakes." },
+      { target: "choice.use-potion.label", text: "Drink the potion" },
+    ]);
+    if (proposal === null) throw new Error("no proposal");
+    expect(proposal.texts).toEqual([
+      { target: "scene.text", at: "/campaign/content/nodes/quarry-wave/textKey", before: document.strings[node.textKey], after: "The quarry floor shakes." },
+      {
+        target: "choice.use-potion.label",
+        at: "/campaign/content/nodes/quarry-wave/choices/1/labelKey",
+        before: document.strings[node.choices![1]!.labelKey],
+        after: "Drink the potion",
+      },
+    ]);
+    expect(proposal.edit.label).toBe("Apply the assistant's changes to quarry-wave");
+
+    const applied = applyEdit(campaign, proposal.edit);
+    if (!applied.ok) throw new Error("rejected");
+    const changed = Object.keys(applied.value.document.strings).filter((key) => applied.value.document.strings[key] !== document.strings[key]);
+    expect(changed.sort()).toEqual([node.textKey, node.choices![1]!.labelKey].sort());
+    expect(applied.value.document.strings[node.textKey]).toBe("The quarry floor shakes.");
+    expect(applied.value.document.strings[node.choices![1]!.labelKey]).toBe("Drink the potion");
+    expect(applied.value.canUndo).toBe(true);
+    expect(JSON.stringify(undo(applied.value).document)).toBe(JSON.stringify(document));
+  });
+
+  it("drops a change whose text is unchanged, and gives null when none remain", () => {
+    const document = moon();
+    const node = nodesOf(document)["quarry-wave"]!;
+    const same = document.strings[node.textKey]!;
+    const some = proposalOf(document, "quarry-wave", [
+      { target: "scene.text", text: same },
+      { target: "choice.abandon.label", text: "Give up" },
+    ]);
+    expect(some?.texts.map((text) => text.target)).toEqual(["choice.abandon.label"]);
+    expect(proposalOf(document, "quarry-wave", [{ target: "scene.text", text: same }])).toBeNull();
+    expect(proposalOf(document, "quarry-wave", [])).toBeNull();
+  });
+
+  it("S25.7: an unlisted or repeated target gives no proposal", () => {
+    const document = moon();
+    expect(proposalOf(document, "quarry-wave", [{ target: "scene.title", text: "x" }])).toBeNull();
+    expect(proposalOf(document, "quarry-wave", [{ target: "scene.text", text: "x" }, { target: "choice.nope.label", text: "y" }])).toBeNull();
+    expect(proposalOf(document, "quarry-wave", [{ target: "scene.text", text: "x" }, { target: "scene.text", text: "y" }])).toBeNull();
+    expect(proposalOf(document, "no-such-scene", [{ target: "scene.text", text: "x" }])).toBeNull();
+  });
+});

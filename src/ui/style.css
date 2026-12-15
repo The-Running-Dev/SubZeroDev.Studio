@@ -34,6 +34,23 @@ main {
   display: none;
 }
 
+#assistant[hidden] {
+  display: none;
+}
+
+#assistant textarea {
+  display: block;
+  width: 100%;
+}
+
+#assistant-changes th,
+#assistant-changes td {
+  text-align: left;
+  vertical-align: top;
+  padding: 2px 8px;
+  white-space: pre-wrap;
+}
+
 #balance[hidden] {
   display: none;
 }

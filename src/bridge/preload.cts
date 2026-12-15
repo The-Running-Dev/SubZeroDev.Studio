@@ -24,6 +24,11 @@ const studio: StudioApi = {
   startBatch: (request) => ipcRenderer.invoke("studio:start-batch", request),
   cancelBatch: (batchId) => ipcRenderer.invoke("studio:cancel-batch", batchId),
   exportReport: (report) => ipcRenderer.invoke("studio:export-report", report),
+  assistantSettings: () => ipcRenderer.invoke("studio:assistant-settings"),
+  saveAssistantSettings: (settings) => ipcRenderer.invoke("studio:save-assistant-settings", settings),
+  assistantModels: (address) => ipcRenderer.invoke("studio:assistant-models", address),
+  askAssistant: (request) => ipcRenderer.invoke("studio:ask-assistant", request),
+  cancelAssistant: () => ipcRenderer.invoke("studio:cancel-assistant"),
   // Each listener gets the message only, never the IPC event, which would hand the window `sender`.
   onMenuCommand: (listener) => {
     const forward = (_event: unknown, command: MenuCommand) => listener(command);

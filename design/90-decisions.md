@@ -4,6 +4,16 @@ Append-only. Newest at the top. The rejected alternatives are the point — with
 
 Once the entries pass 64 KiB, `node tools/decisions.ts --rotate` moves the oldest word for word into `design/decisions/` and lists every entry in an `## Index` here; `--show "<words>"` prints an archived one.
 
+### 2026-12-15 — S25.11: tried by hand, qwen2.5:7b rewrites too much, so the first message asks for less
+Context: S25.11 asks for ten requests for new wording on Hollow Moon scenes sent to a real local model, with the model, the times, the usable answers and the answers the author would accept recorded.
+Chosen: `qwen2.5:7b` on Ollama 0.40.21, on the 4 GB laptop graphics card, with `OLLAMA_NO_CLOUD=1`, on port 11534, started hidden and stopped afterwards. Ten scenes (`quarry-wave` and nine more), each asked "Give this scene's text and its choice labels fresh wording that feels more tense. Keep the same events." with no earlier turns. Times: 6, 13.6, 28.8, 29.7, 73.5, 84.4, 90.7, 91.5, 128.9 and 145.9 seconds, the median about 79; the first request included loading the model. Ten of ten answers were usable (a form Studio accepts, naming only listed targets, and `proposalOf` built an edit). The author would accept four of ten: `quarry-wave` and the three short import scenes. The six rejected each rewrote every choice label of a scene that has twenty to thirty of them, changing meaning (`Buy` became `Quaff` or `Gather`, `+12 gold` dropped, `Equip` became `Forge` or `Finger`) or inventing a name (`Ruined Heart`). Acceptance is the author's judgement, made here by the builder from the proposed text. The answer is all or nothing, so the author cannot take the scene text and leave the labels.
+Rejected: tuning the prompt in this slice: the bar is that a small model is usable and the author decides, and the result says a follow-up should ask for the scene text alone, or let the author accept each string. Retrying an unusable answer: none was unusable.
+
+### 2026-12-15 — S25: two constants live outside `contract.ts`
+Context: `design/20-contract.md` lists `MAX_REQUEST_BYTES` and the default address with the assistant types, but `src/shared/contract.ts` holds types only and the window imports only types from it.
+Chosen: `MAX_REQUEST_BYTES` (6,000) is exported from `src/document/assistant.ts`, where the request is built; `DEFAULT_ADDRESS` (`http://127.0.0.1:11434/v1`) from `src/assistant/index.ts`, with the main process that uses it. The view reads the default address through `assistantSettings()`.
+Rejected: values in `contract.ts`, which would make a types-only file hold code that the window would then bundle. A third shared module for two constants.
+
 ### 2026-12-14 — S20: the time budget is a run's, and a batch that never starts is not restarted
 
 **Context:** A batch process sends one message per run, so 30 seconds without a message is 30 seconds

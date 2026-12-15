@@ -1,6 +1,6 @@
 // Pure presentation helpers for the findings window: no DOM, so they are unit-tested under Node.
 import { STORY_GRAPH_ID } from "../document/graph.js";
-import type { BalanceError, FileError, Finding, StudioError } from "../shared/contract.js";
+import type { AssistantError, BalanceError, FileError, Finding, StudioError } from "../shared/contract.js";
 import { describePlaytestError } from "./playtest.js";
 
 /**
@@ -57,6 +57,39 @@ export function describeStudioError(error: StudioError): string {
       return describePlaytestError(error.error);
     case "balance":
       return describeBalanceError(error.error);
+    case "assistant":
+      return describeAssistantError(error.error);
+  }
+}
+
+const BAD_ANSWERS = {
+  "cut-short": "The model's answer was cut short, so it could not be used. Ask again.",
+  "not-in-form": "The model's answer was not in the form Studio needs, so it could not be used. Ask again.",
+  "unknown-target": "The model named text that is not in this scene, or named it twice, so its answer could not be used. Ask again.",
+} as const;
+
+function describeAssistantError(error: AssistantError): string {
+  switch (error.kind) {
+    case "not-local":
+      return error.what === "address"
+        ? "Studio asks a model server on this computer only: use an http address on 127.0.0.1, localhost or [::1]."
+        : "This model runs on another computer, so Studio will not use it. Choose a model that runs on this one.";
+    case "unreachable":
+      return `No model server answered at ${error.address}. Start one on this computer, or correct the address.`;
+    case "no-model":
+      return error.model === null ? "Choose a model first." : `The model server has no model named ${error.model}.`;
+    case "too-large":
+      return "This scene and its message are too large to send. Shorten the message or the scene.";
+    case "busy":
+      return "A question is already waiting in this window.";
+    case "cancelled":
+      return "Cancelled. Nothing was changed.";
+    case "timeout":
+      return "The model stopped answering, so the question ended. Nothing was changed.";
+    case "bad-answer":
+      return BAD_ANSWERS[error.reason];
+    case "server":
+      return `The model server answered ${error.status}: ${error.message}`;
   }
 }
 
