@@ -519,3 +519,13 @@ Rejected: A Studio format of its own, which would need a second converter and a 
 
 - The AI assistant's provider and dependency, deferred to its own design.
 - Signing on Windows and macOS, to revisit before Studio is handed to writers who don't code.
+
+---
+
+### 2026-12-15 — Engine 0.19.2, and S18 built on it
+
+Context: engine 0.19.0 threw "Validated world-graph map has no exit" when a build covered the only exit, so seeds of a world batch ended `failed` (S18.1) ([SubZeroDev.GameEngine#780](https://github.com/The-Running-Dev/SubZeroDev.GameEngine/issues/780)). Engine 0.19.1 fixes it. It also checks a placement rule's ids when content loads ([#779](https://github.com/The-Running-Dev/SubZeroDev.GameEngine/issues/779)), which supersedes the 2026-12-13 note on S14.4.
+
+Chosen: vendor engine 0.19.2 and the schema ServiceContract generated from it, and build S18 on it. The world adapter offers every build, hire, price and open/close the view lists; a cut-off exit is not hidden from the moves. S14.4's test asserts only the schema finding after the bad value is removed, since the fixture's zone id is unknown to the engine.
+
+Rejected: filtering builds that cover the only exit in the adapter, which would hide what the engine now handles.
