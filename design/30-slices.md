@@ -500,3 +500,47 @@ Acceptance:
   - S24.4 A failed write leaves no temporary file, shows the OS error and keeps the batch.
   - S24.5 Exporting leaves the campaign file untouched; a cancelled dialog writes nothing.
 Out of scope: reading a report back, history of batches, other formats.
+
+## AI authoring assistant
+
+The third of the brief's tools, from S25. The order proves first that a model small enough for the
+author's own machine proposes text worth accepting, on one story scene. If it does not, the work stops
+there and the author decides. After S25 come follow-up messages that remember the conversation,
+structural changes to a story, then simulations and worlds. Those are sliced when S25 has been tried,
+because what it shows decides their design (contract, *Unresolved*). The first assistant release needs
+all three kinds.
+
+## S25 — Ask for a change to a scene's text and accept it
+Status: todo
+Delivers: An author selects a scene, asks a model on their own machine about it or for new wording, sees the suggested
+          text beside the old, and accepts or discards it.
+Touches: `document` (`assistantRequest`, `proposalOf`), `assistant` (new: `checkAddress`, `listModels`, `ask`),
+         `files` (`Settings.assistant`), `bridge` (the five assistant members), `shell` (one question per window),
+         `ui` (the assistant view), a fake model server for the tests
+Depends on: none
+Acceptance:
+  - S25.1 With no model chosen, the view says the author must run a model server, lists the models the server at the
+    address offers, and keeps the choice after a restart. A `settings.json` without the field still opens.
+  - S25.2 For Hollow Moon's `quarry-wave`, the request the fake server receives holds the campaign's title, that
+    scene, scenes one edge from it and the message, and no string that only another scene has.
+  - S25.3 For every Hollow Moon scene the built request is at most 6,000 bytes or the answer is `too-large` and
+    nothing is sent. The view names each linked scene left out.
+  - S25.4 An answer with new text for the scene and one choice shows old and new for both. Accept changes exactly
+    those two strings in one undo step, and undo gives back the document as it was.
+  - S25.5 Asking, cancelling, a failed answer and Discard each leave the document, revision, unsaved mark, undo
+    history and campaign file unchanged.
+  - S25.6 Accept is not offered after the author edits the campaign, while the copy is being checked, or when the copy
+    has an error the campaign did not have; the view says which.
+  - S25.7 An answer that is cut short, is not in the form, or names an unlisted or repeated target proposes nothing
+    and says it could not be used.
+  - S25.8 An address that is not `127.0.0.1`, `localhost` or `[::1]`, a redirect, and a model tagged as cloud are each
+    refused, and no request reaches the other address.
+  - S25.9 While waiting, the view shows the seconds passed and Cancel, and editing still works. Cancel closes the
+    connection, puts the message back in the box, and a second question can then be sent.
+  - S25.10 With no server running, Studio opens, edits, checks, saves and plays as before, and the view names the
+    address that did not answer.
+  - S25.11 Ten requests for new wording on ten Hollow Moon scenes are sent to a real local model by hand. The decision
+    log records the model, the times, how many answers could be used, and how many the author would accept.
+Out of scope: remembering earlier messages (each question is sent with no `turns`), adding or linking scenes and
+choices, simulations and worlds, included campaigns' scenes, showing the answer as it arrives, installing or starting
+a model.

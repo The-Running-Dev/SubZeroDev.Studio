@@ -517,7 +517,6 @@ Rejected: A Studio format of its own, which would need a second converter and a 
 
 ## Open
 
-- The AI assistant's provider and dependency, deferred to its own design.
 - Signing on Windows and macOS, to revisit before Studio is handed to writers who don't code.
 
 ---
@@ -545,3 +544,27 @@ Context: the previous entry kept the three-platform package, install and update 
 Chosen: `release.yml` is one caller job on `electron-package.yml@v2`. The install, smoke, no-feed, next-version and update checks are `build/Test-Package.ps1`, run on each runner after packaging; the Ubuntu sandbox setup is `build/Initialize-ElectronSandbox.ps1`, run before it. The library checks the five files and the `latest.yml` and `latest-linux.yml` versions, creates the release as a draft with every file, then publishes it. The triggers, the artifact name `studio-<OS>` and the release title stay in the caller. This supersedes "the Electron packaging stays inline" in the entry above.
 
 Rejected: Keeping the steps inline, which leaves Studio the one repository with its own release plumbing.
+
+### 2026-12-15 — The AI assistant uses only a model on the author's machine
+
+Context: the brief left the assistant's provider and dependency open. The author chose on 2026-12-15 between a hosted provider with their own key, a local model, and both. This resolves the provider item that was under *Open*.
+
+Chosen: a model server the author installs and runs, reached through the chat interface Ollama, LM Studio and llama.cpp's server offer, with no new dependency in Studio. Studio connects only to this machine's own address, follows no redirect and refuses models Ollama names as cloud ones. It cannot see whether a local server passes a request on, and says so where the address is set.
+
+Rejected: a hosted provider, which needs an account, costs money and sends the author's writing away. Both behind one interface, before either is shown to be useful. Shipping a model in Studio, for its size and a runtime per platform.
+
+### 2026-12-15 — The assistant is a conversation that proposes, and its release bar
+
+Context: the author chose the first job, what is sent and the kinds on 2026-12-15.
+
+Chosen: an open conversation that can propose any change, which the author accepts as one undoable edit or discards. Each message sends the selected scene, the scenes linked to it, the campaign's title and the conversation about that scene. The first assistant release covers stories, simulations and worlds. It is built in slices, text changes to one story scene first, because that tests whether a small local model is useful at the least cost.
+
+Rejected: single commands in place of a conversation. Sending the whole campaign, or the selected text alone. A release for stories only.
+
+### 2026-12-15 — The model fills in listed targets, and a request is at most 6,000 bytes
+
+Context: tried on 2026-12-15 with Ollama and `qwen2.5:7b` on a 4 GB laptop graphics card, using Hollow Moon. Three of three answers matched the required form and named only listed targets. The first took 119 seconds with the model loading, the others 8 to 11. A prompt of 15,106 tokens was cut to 2,050 with a normal success reply, and the instructions at its start were lost. Prompts of 4,000 to 14,000 characters (1,152 to 3,898 tokens) arrived whole at the default 4,096-token context.
+
+Chosen: the model answers with words and new text for targets Studio lists; Studio builds the edit, checks it on a copy and shows old beside new. A request is at most 6,000 bytes, about 1,700 tokens of English, with an answer limit of 1,024 tokens. Whole linked scenes are left out to fit, and the view names them. Nothing is saved from a conversation.
+
+Rejected: the model writing patches or JSON, where one wrong path can damage the campaign. Filling the context to its limit, because overflow is silent and other scripts use more tokens. Ollama's own interface, which can set the context size but works with no other server.

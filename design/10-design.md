@@ -1,8 +1,9 @@
 # Design — SubZeroDev.Studio
 
 Studio is a desktop app that lets an author open, edit, check, play and save a Game Engine campaign
-without seeing its JSON. This document designs two of the brief's three tools: the visual editor
-and the balancing tools. It also fixes the seams that the AI assistant will build on.
+without seeing its JSON. This document designs the brief's three tools: the visual editor, the
+balancing tools and the AI authoring assistant. The assistant's design covers its first job, text
+changes to a story, in full; what is left for the other kinds is in *Open questions*.
 
 ## Premises
 
@@ -43,6 +44,16 @@ Agreed on 2026-12-14 for the balancing tools:
 12. Runs are reproducible and bounded. Failed and cut-off runs are reported.
 13. The first balancing release needs all three kinds.
 
+Agreed on 2026-12-15 for the AI assistant:
+
+14. The assistant uses only a model the author runs on their own machine. Studio needs no account
+    and no key, itself sends nothing to a hosted service, and does the rest without a model.
+15. The assistant is a conversation about the campaign that can propose any change. It only
+    proposes: the author sees the change and accepts it as one undoable edit, or discards it.
+16. Each message sends the model the selected scene, the scenes linked to it and the campaign's
+    title, with the conversation about that scene. Nothing else of the campaign is sent.
+17. The first assistant release needs all three kinds.
+
 ## Approach
 
 **A desktop app built on Electron.** The author installs Studio and starts it like any other
@@ -56,6 +67,12 @@ extension. Electron was then chosen over Tauri; see *Alternatives considered*.
 a list of seeds and a step limit, and Studio plays one run per seed with the engine. It can play
 the same seeds again with one number changed and show the two side by side. The author accepts
 the change or discards it.
+
+**The assistant is a conversation that ends in proposals.** The author selects a scene, writes a
+message, and a model running on the author's machine answers. An answer is words, and where it
+suits, new text for named places in that scene. Studio turns the new text into one edit, checks it
+on a copy and shows it beside the old text. The model never writes JSON into the campaign, never
+names a path in it and never applies anything.
 
 ## Data model
 
@@ -138,8 +155,8 @@ not an edit and never changes `startScenarioId`.
 dirty window, written at most every 30 seconds. It is deleted on save, and on closing with
 "discard". On start, a recovery copy newer than its campaign file is offered for restore.
 
-**Settings** (*persisted*: user-data folder). Recent files and window bounds. Nothing in them is
-needed to open a campaign.
+**Settings** (*persisted*: user-data folder). Recent files, window bounds, and the assistant's
+server address and model. Nothing in them is needed to open a campaign.
 
 **Experiment setup.** Per window, never persisted:
 - the policy: *seeded random*, which picks among the moves the engine offers, or a *script*;
@@ -189,6 +206,31 @@ repeat a batch and everything it produced: the document and included campaigns, 
 version, the setup, any script and candidate, and the run records. Studio does not read it back.
 Nothing else about balancing is saved, and nothing is added to the campaign file.
 
+**Conversation.** One per window, never persisted: the exchanges so far, each with the scene it was
+about, the author's message and the model's answer. Opening another campaign clears it.
+
+**Assistant context.** What the model is told about the campaign, built from the document when the
+author sends a message: the campaign's title, the selected scene (its text, and its choices with
+their labels and where they go), and the scenes one step away in either direction, in the same
+form. It also lists the *targets*: the places in the selected scene whose text the model may
+replace, which are the scene's text and each choice's label.
+
+**Assistant request.** The context, the earlier exchanges about the same scene, and the new message.
+It is at most 6,000 bytes. The title, the selected scene and the message always go in whole; linked
+scenes are added in document order where they fit, then exchanges from the newest back. A linked
+scene is sent whole or not at all. The view names what was left out.
+
+The limit exists because a model server that is sent too much can drop the start of it without an
+error. At its usual settings Ollama holds 4,096 tokens for the question and the answer together;
+6,000 bytes of English is about 1,700 tokens, which leaves room for Studio's instructions and an
+answer of up to 1,024 tokens. It is an estimate: text in some other scripts costs more tokens per
+byte, and a server set to hold less can still overflow.
+
+**Proposal.** One per window at most: the new text for each target the model named, the edit made
+from them, the revision it was made against, the old text, and the findings of the check on a copy.
+A later answer that proposes something replaces it; an answer with only words leaves it. It is
+*stale* while the current revision is not its own; that is derived.
+
 ## Module boundaries
 
 | Module | Runs in | Owns | Depends on | Exposes |
@@ -199,12 +241,14 @@ Nothing else about balancing is saved, and nothing is added to the campaign file
 | `files` | main | Reading and writing campaign, layout, recovery and settings files; watching the open file | Node's file system | `openCampaignFile`, `saveCampaignFile`, `findIncludedCampaigns`, layout, recovery and settings functions |
 | `engine-host` | its own background process | Running checks and playtests | the engine package, the JSON Schema validator, the vendored campaign schema | `check`, `startPlaytest`, `playtestAct`, `playtestReport`, `stopPlaytest`, `playtestScript` |
 | `experiment` | a background process per batch | Running batches: policies, per-kind adapters, metrics | the engine package | `runBatch` |
-| `shell` | main | App lifecycle, windows, native menus and dialogs, one instance per machine, updates, routing `bridge` calls | `files`, `engine-host` (it starts the process), `bridge` | nothing; it is the top on the main side |
+| `assistant` | main | Talking to the model server: the address rule, the instructions, the request, reading the answer | nothing | `listModels`, `ask` |
+| `shell` | main | App lifecycle, windows, native menus and dialogs, one instance per machine, updates, routing `bridge` calls | `files`, `engine-host` (it starts the process), `experiment` (likewise), `assistant`, `bridge` | nothing; it is the top on the main side |
 
 Dependency direction: `ui → document`, `ui → bridge`; `shell → files`, `shell → engine-host`,
-`shell → experiment`, `shell → bridge`; `document`, `files`, `engine-host` and `experiment`
-depend on no other Studio module. There are no cycles. `document` has no Electron, browser or Node dependency, so it is tested on its
-own, and the balancing tools and the AI assistant can reuse it.
+`shell → experiment`, `shell → assistant`, `shell → bridge`; `document`, `files`, `engine-host`,
+`experiment` and `assistant` depend on no other Studio module. There are no cycles. `document` has
+no Electron, browser or Node dependency, so it is tested on its own, and the balancing tools and the
+AI assistant reuse it.
 
 Windows get no Node access. Each window runs with context isolation and without Node
 integration, and it reaches the main process only through `StudioApi`.
@@ -212,6 +256,12 @@ integration, and it reaches the main process only through `StudioApi`.
 The balancing tools and the AI assistant plug in at the same seams. Each reads the open campaign
 from `document` and asks a background process for checks or runs. Any change it proposes is an
 `Edit`, so it is undoable and checked like the author's own.
+
+The assistant's work is split so that its two promises can each be checked in one place. `document`
+decides what is sent: it builds the request from the open campaign, so a test can show that nothing
+but the selected scene and its neighbours is in it. `assistant` decides where it goes: it refuses
+any address that is not this machine's own. It runs in the main process because a window may not
+open a network connection, and needs no process of its own because it only waits.
 
 A **kind adapter** inside `experiment` is the only per-kind balancing code. It turns the engine's
 offered actions and the player's view into the moves a policy can choose, and reads the metrics.
@@ -331,6 +381,26 @@ campaign, through a temporary file and a rename. A cancelled or failed batch exp
 has and says so. The report holds the targets on screen at export, because changing them needs no
 new run, and it never replaces a campaign that is open.
 
+**Asking the assistant.** The author selects a story scene, writes a message and sends it. This needs
+a model to have been chosen; until then the view explains that the author runs a model server
+themselves, asks for its address and lists the models it offers.
+1. `document` builds the request from the current document, within the size limit.
+2. `shell` passes it to `assistant`, which adds Studio's fixed instructions and the form the answer
+   must take, and sends it to the author's model server. The form allows words and new text for the
+   listed targets, and nothing else.
+3. The view shows that it is waiting, for how long, and a Cancel button. The first answer after the
+   server starts can take minutes, while it loads the model.
+4. `assistant` reads the answer. One that is not in the form, or names a target that was not listed,
+   is an error: nothing of it is proposed.
+5. The view adds the exchange to the conversation. If the answer holds new text that differs from
+   the old, `document` makes one edit from it and applies it to a copy, and `engine-host` checks the
+   copy. The view shows each place with its old and new text, and any error the change would add.
+
+**Accepting a proposal.** This is allowed only while the proposal is not stale, its check has
+finished, and it adds no error the campaign did not have already. `document` applies it as one edit;
+it is checked like any other, and undo reverses all of it. Discard drops it and leaves the
+conversation.
+
 **Creating a campaign.** "New story-graph campaign" makes a minimal document that passes every
 check: one start node, one ending, a catalog entry and their strings. The author fills it in
 through forms. The file is written at the first save.
@@ -362,6 +432,10 @@ campaign of each kind for the "open, edit, save, play" criterion.
     links to its release; the author downloads and replaces the app by hand.
   - An open session is never interrupted.
 - **Balancing** ships inside the same application. It adds no download, service or install step.
+- **The assistant** ships inside the same application and adds no dependency. The model does not: an
+  author who wants the assistant installs a model server (Ollama, for example) and a model, and
+  starts it. Studio neither installs nor starts one. Without it the assistant's view says what is
+  missing and everything else works.
 - **Engine and schema versions:** each Studio release pins one version of
   `@the-running-dev/game-engine` and vendors the matching ServiceContract campaign schema. A
   build check fails when the schema's `$comment` names a different engine version from the one
@@ -396,6 +470,15 @@ campaign of each kind for the "open, edit, save, play" criterion.
 | Batch | Every run is `blocked` or `stuck` | Run statuses | Nothing special | The counts and which host result or action was missing | Nothing |
 | Batch | The author cancels | Cancel command | The process is killed; the batch is `cancelled` | Finished runs, marked incomplete | No candidate applied |
 | Report | Write fails | Write or rename error | Temporary file removed | The OS error | Batch still in memory |
+| Assistant | No server answers at the address | Connection error | Nothing is sent again | That no model server is running there, and the address | Message kept in the box |
+| Assistant | The address is not this machine's, or the model is one its server runs in a cloud | Check before sending | Nothing is sent | Which of the two, and why Studio refuses it | Settings as they were |
+| Assistant | The server does not have the model | The server's reply | Nothing | The model's name, and the models it does have | Message kept |
+| Assistant | The selected scene and the message alone are over the size limit | Building the request | Nothing is sent | That the scene is too long for the assistant | Message kept |
+| Assistant | The answer is cut short, not in the form, or names an unlisted target | Reading the answer | The answer is dropped | That the model's answer could not be used, with a way to ask again | Message kept; no proposal |
+| Assistant | The server sends nothing for five minutes | Timer | The request is closed | That the model stopped answering | Message kept |
+| Assistant | The server reports any other error | Its reply | Nothing | The server's message | Message kept |
+| Assistant | The proposal would add an error | Check on the copy | Accept is not offered | The finding, beside the proposal | Document unchanged |
+| Assistant | The check on the copy cannot run | As for any check | Accept is not offered | "Checks are not running", with a retry | Proposal kept |
 
 There is no partial save: the rename either happens or it does not. No retry runs without the
 author asking, except the single automatic restart of `engine-host`.
@@ -421,6 +504,12 @@ author asking, except the single automatic restart of `engine-host`.
 - **Late run records** carry their batch id; a window drops those of a batch it no longer holds.
   Replacing the open campaign or closing the window cancels and discards its batch.
 - **Sessions are never shared** between runs, or between a batch and the interactive playtest.
+- **One question at a time per window.** A second cannot be sent until the first is answered, fails or
+  is cancelled. Editing, checking, playtesting and batches continue meanwhile.
+- **A proposal belongs to the revision the question was asked at.** If the author edits while the
+  model is answering, the words are shown and the proposal arrives stale.
+- **A late answer is dropped.** Cancelling, opening another campaign or closing the window closes the
+  request, and nothing that arrives after it is shown.
 
 ## Alternatives considered
 
@@ -497,10 +586,53 @@ author asking, except the single automatic restart of `engine-host`.
     - Rejected: saved history beside the campaign. It needs a format to keep reading for years.
     - Rejected: nothing to export. A result could not be kept or shown to anyone.
 
+16. **Which model the assistant uses** (2026-12-15). Chosen: one the author runs on their own machine.
+    - Rejected: a hosted provider with the author's own key. Drafts would be better, but the author
+      would need an account, pay for use and send their writing to a third party.
+    - Rejected: both, behind one interface. Two sets of failures, limits and privacy wording before
+      either has shown that the assistant is useful.
+    - Rejected: a model shipped inside Studio. Gigabytes per download, and a runtime for each
+      platform to maintain.
+17. **How Studio talks to the model server.** Chosen: the chat interface that Ollama, LM Studio and
+    llama.cpp's server all offer, called directly.
+    - Rejected: Ollama's own interface. It can set how much text the model holds, but ties Studio
+      to one program.
+    - Rejected: a client library or an agent framework. A dependency to maintain for one request.
+18. **What the assistant does first.** Chosen: an open conversation that can propose changes.
+    - Rejected: single commands such as "rewrite this" or "draft a scene". Easier to design and test,
+      but the author could not say what they want in their own words or refine an answer.
+19. **How a change comes back.** Chosen: the model fills in new text for targets Studio listed, and
+    Studio builds the edit.
+    - Rejected: the model writes the patch, or the changed JSON. Small models get paths and keys
+      wrong, and an error could reach any part of the campaign.
+    - Rejected: plain words that the author copies in by hand. Nothing to check, compare or undo.
+20. **How much the model sees.** Chosen: the selected scene and the scenes linked to it.
+    - Rejected: the whole campaign. Hollow Moon is far beyond what a small local model holds.
+    - Rejected: the selected text alone. The model could not match the scenes around it.
+21. **Keeping the conversation.** Chosen: in memory only.
+    - Rejected: saving it beside the campaign. Another format to keep reading, and drafts the author
+      rejected would be left in the campaign's folder.
+
 ## Open questions
 
 The playtest pane's parameter forms for the world's other actions (build, hire, set a price and
 the rest) are not designed here. The "Advance 1 tick" control is all S11 needs.
+
+**The assistant beyond text.** Premises 15 and 17 need it to propose structural changes to a story
+(a new scene, a choice, where a choice goes) and changes to simulations and worlds. This design does
+not yet say what is selected there, which scenes or rows count as neighbours, or what the targets
+are. That waits for the first slice to show that a small local model gives proposals worth
+accepting. The seams do not change: `document` decides what is sent and builds the edit.
+
+**What "on this machine" can prove.** Studio can refuse an address that is not this machine's own
+and a model named as a cloud one. It cannot see what the server does next: a server on this machine
+can pass a request to another one, as Ollama does for its cloud models and LM Studio can for the
+author's own linked machines. The view says so where the address is set.
+
+**The assistant, as tried.** On 2026-12-15 Ollama with `qwen2.5:7b` on a laptop with a 4 GB graphics
+card answered three Hollow Moon requests in the required form, each naming only listed targets. The
+first took two minutes and the rest about ten seconds; the writing was usable but plain. LM Studio
+and llama.cpp's server have not been tried.
 
 Nothing else is open. The four left open when this design merged were answered on 2026-12-12 and are recorded in
 [the decision log](90-decisions.md): the platforms and signing (*Distribution*), included
@@ -513,5 +645,3 @@ above. What a view cannot fill is reported as `notExercised`, not read from inte
 engine is reported and decided (an engine change or a smaller scope), as with the covered exit in
 [SubZeroDev.GameEngine#780](https://github.com/The-Running-Dev/SubZeroDev.GameEngine/issues/780). The seed,
 step and time limits stay provisional until those runs are timed.
-
-The AI assistant's provider stays open in the decision log; it belongs to that tool's own design.
