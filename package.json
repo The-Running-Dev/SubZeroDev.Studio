@@ -14,6 +14,7 @@
     "check:schema": "node scripts/check-schema-version.ts",
     "start": "npm run build && electron .",
     "test": "npm run build && npm run check:schema && vitest run --exclude \"test/e2e/**\" && vitest run test/e2e --no-file-parallelism",
+    "test:ci": "xvfb-run -a npm test",
     "package": "npm run build && electron-builder --publish never",
     "smoke:packaged": "node scripts/smoke-packaged.ts"
   },

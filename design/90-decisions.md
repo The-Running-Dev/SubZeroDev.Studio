@@ -529,3 +529,11 @@ Context: engine 0.19.0 threw "Validated world-graph map has no exit" when a buil
 Chosen: vendor engine 0.19.2 and the schema ServiceContract generated from it, and build S18 on it. The world adapter offers every build, hire, price and open/close the view lists; a cut-off exit is not hidden from the moves. S14.4's test asserts only the schema finding after the bad value is removed, since the fixture's zone id is unknown to the engine.
 
 Rejected: filtering builds that cover the only exit in the adapter, which would hide what the engine now handles.
+
+### 2026-12-15 — Workflows call the shared GitHub-ActionTemplates
+
+Context: `check.yml` and `release.yml` were written inline, though GameEngine, ServiceContract and PluginContract call [GitHub-ActionTemplates](https://github.com/The-Running-Dev/GitHub-ActionTemplates), so each decision (the check, the tag, the release) was made a second way here.
+
+Chosen: `check.yml` runs the shared `node-ci.yml@v2`, with the whitespace, Markdown-link and Electron-sandbox checks as repository scripts in `build/` and `test:ci` for the virtual display; a `Check` job on `needs-gate` keeps the one check name the branch ruleset requires. `release.yml` uses `assert-tag-version` for the tag and `github-release` (created as a draft, then published) for the release. The three-platform package, install and update smoke steps stay in the workflow: no shared workflow builds an Electron app.
+
+Rejected: Renaming the required check to `ci / Result`, which edits the ruleset. Moving the Electron packaging into the library now, which is a template of its own.

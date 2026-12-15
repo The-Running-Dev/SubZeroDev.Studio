@@ -2,7 +2,8 @@ name: Check
 
 # Every pull request is checked for whitespace errors, for relative Markdown links whose target is
 # missing or outside the repository, and by the editor's typecheck, build and tests. The window
-# tests start Electron, so they run under a virtual display.
+# tests start Electron, so they run under a virtual display (`test:ci`) with the sandbox allowed.
+# The checks run in the shared node-ci workflow; `Check` is the one job the branch ruleset requires.
 
 on:
   push:
@@ -13,39 +14,30 @@ on:
 permissions: {}
 
 jobs:
-  check:
-    name: Check
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  ci:
+    name: CI
     permissions:
       contents: read
+    uses: The-Running-Dev/GitHub-ActionTemplates/.github/workflows/node-ci.yml@v2
+    with:
+      node-versions: '["24"]'
+      cache: npm
+      pre-build: |
+        ./build/Test-Whitespace.ps1
+        ./build/Test-MarkdownLink.ps1
+        ./build/Initialize-ElectronSandbox.ps1
+      scripts: typecheck test:ci
+      timeout-minutes: 15
+
+  check:
+    name: Check
+    needs: ci
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: The-Running-Dev/GitHub-ActionTemplates/actions/needs-gate@v2
         with:
-          persist-credentials: false
-
-      - name: Whitespace
-        run: git diff --check "$(git hash-object -t tree /dev/null)" HEAD
-
-      - name: Relative Markdown links
-        shell: pwsh
-        run: ./build/Test-MarkdownLink.ps1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Install
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      # Ubuntu blocks the unprivileged user namespaces Electron's sandbox needs; the window tests
-      # run with the sandbox on, as the application does.
-      - name: Allow Electron's sandbox
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-      - name: Test
-        run: xvfb-run -a npm test
+          needs: ${{ toJSON(needs) }}
+          allow-skipped: false
