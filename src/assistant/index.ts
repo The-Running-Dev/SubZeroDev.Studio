@@ -9,6 +9,8 @@ export const DEFAULT_ADDRESS = "http://127.0.0.1:11434/v1";
 const ANSWER_TOKENS = 1024;
 /** How long a connection may be silent before the question is given up. */
 const SILENCE_MS = 5 * 60 * 1000;
+/** How long the list of models may take. */
+const LIST_MS = 15 * 1000;
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
@@ -44,15 +46,30 @@ export function isCloudModel(model: string): boolean {
 }
 
 /** The models the server offers, without cloud models. */
-export async function listModels(address: string, signal: AbortSignal): Promise<Result<readonly string[], AssistantError>> {
+export async function listModels(address: string, signal: AbortSignal, options: { readonly timeoutMs?: number } = {}): Promise<Result<readonly string[], AssistantError>> {
   const checked = checkAddress(address);
   if (!checked.ok) return checked;
   const base = checked.value;
+  // A server that accepts the connection and never answers must not hold the window's one question slot.
+  const inner = new AbortController();
+  const cancel = (): void => inner.abort();
+  if (signal.aborted) return { ok: false, error: { kind: "cancelled" } };
+  signal.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(cancel, options.timeoutMs ?? LIST_MS);
+  try {
+    return await listed(base, inner.signal, signal);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+async function listed(base: string, signal: AbortSignal, caller: AbortSignal): Promise<Result<readonly string[], AssistantError>> {
   let response: Response;
   try {
     response = await fetch(`${base}/models`, { method: "GET", redirect: "manual", signal });
   } catch (error) {
-    return failed(error, base, signal.aborted ? "cancelled" : null);
+    return failed(error, base, caller.aborted ? "cancelled" : signal.aborted ? "timed-out" : null);
   }
   const bad = await badResponse(response, null);
   if (bad !== null) return { ok: false, error: bad };
@@ -60,7 +77,8 @@ export async function listModels(address: string, signal: AbortSignal): Promise<
   try {
     body = await response.json();
   } catch (error) {
-    return signal.aborted ? { ok: false, error: { kind: "cancelled" } } : { ok: false, error: { kind: "server", status: response.status, message: describe(error) } };
+    if (caller.aborted) return { ok: false, error: { kind: "cancelled" } };
+    return signal.aborted ? { ok: false, error: { kind: "unreachable", address: base } } : { ok: false, error: { kind: "server", status: response.status, message: describe(error) } };
   }
   const data = (body as { data?: unknown } | null)?.data;
   if (!Array.isArray(data)) return { ok: false, error: { kind: "server", status: response.status, message: "The server's list of models was not in the expected form." } };
@@ -189,7 +207,8 @@ async function badResponse(response: Response, model: string | null): Promise<As
   return { kind: "server", status: response.status, message: message.slice(0, 300) };
 }
 
-function failed(error: unknown, address: string, aborted: "cancelled" | null): Result<never, AssistantError> {
+function failed(error: unknown, address: string, aborted: "cancelled" | "timed-out" | null): Result<never, AssistantError> {
+  if (aborted === "timed-out") return { ok: false, error: { kind: "unreachable", address } };
   if (aborted !== null || (error instanceof Error && error.name === "AbortError")) return { ok: false, error: { kind: "cancelled" } };
   return { ok: false, error: { kind: "unreachable", address } };
 }

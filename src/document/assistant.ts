@@ -128,16 +128,31 @@ function sceneOf(document: PortableCampaign, sceneId: string): AssistantScene {
   };
 }
 
+/** How many times each string value outside the string table appears in the document. */
+function keyUses(document: PortableCampaign): Map<string, number> {
+  const counts = new Map<string, number>();
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") counts.set(value, (counts.get(value) ?? 0) + 1);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (typeof value === "object" && value !== null) Object.values(value).forEach(walk);
+  };
+  walk(document.campaign);
+  return counts;
+}
+
 /** What the model may change in the scene, each with the pointer of the key field it edits. */
 function targetsOf(document: PortableCampaign, sceneId: string): { readonly name: string; readonly at: string }[] {
   const node = nodeOf(document, sceneId);
   if (node === undefined) return [];
   const base = `${NODES_POINTER}/${escapeToken(sceneId)}`;
   const found: { name: string; at: string }[] = [];
-  if (typeof node.textKey === "string") found.push({ name: "scene.text", at: `${base}/textKey` });
+  // Changing a string rewrites it wherever the document uses its key, so a key used twice is left alone.
+  const uses = keyUses(document);
+  const alone = (key: string): boolean => uses.get(key) === 1;
+  if (typeof node.textKey === "string" && alone(node.textKey)) found.push({ name: "scene.text", at: `${base}/textKey` });
   const choices = node.choices ?? [];
   choices.forEach((choice, index) => {
-    if (typeof choice.id !== "string" || typeof choice.labelKey !== "string") return;
+    if (typeof choice.id !== "string" || typeof choice.labelKey !== "string" || !alone(choice.labelKey)) return;
     if (choices.filter((other) => other.id === choice.id).length > 1) return;
     found.push({ name: `choice.${choice.id}.label`, at: `${base}/choices/${index}/labelKey` });
   });

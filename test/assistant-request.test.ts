@@ -96,6 +96,20 @@ describe("assistantRequest", () => {
     expect(bytes(built.value.request)).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
   });
 
+  it("gives no target to a string the document uses in more than one place", () => {
+    const document = moon();
+    const nodes = nodesOf(document);
+    const choices = nodes["quarry-wave"]!.choices!;
+    const shared = {
+      ...document,
+      campaign: { ...document.campaign, content: { ...document.campaign.content, nodes: { ...nodes, "quarry-wave": { ...nodes["quarry-wave"], choices: [{ ...choices[0]! }, ...choices.slice(1)] }, start: { ...nodes.start, textKey: nodes["quarry-wave"]!.textKey } } } },
+    } as unknown as PortableCampaign;
+    const built = assistantRequest(shared, "quarry-wave", [], "m");
+    if (!built.ok) throw new Error("too large");
+    expect(built.value.request.context.targets).not.toContain("scene.text");
+    expect(built.value.request.context.targets).toContain("choice.use-potion.label");
+  });
+
   it("gives no target to a choice whose id another choice of the scene also has", () => {
     const document = moon();
     const nodes = nodesOf(document);

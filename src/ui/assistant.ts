@@ -5,11 +5,14 @@ import { applyOperations } from "../document/patch.js";
 import { assistantRequest, proposalOf, type Proposal } from "../document/assistant.js";
 import type { AssistantReply, AssistantSettings, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
 
-/** The errors `after` has that `before` does not: a finding is the same one if it has the same stage, code and place. */
+/**
+ * The errors `after` has that `before` does not: a finding is the same one if it has the same stage, code and place.
+ * An `internal` error is never the same one: it says the check did not run, not that the campaign is unchanged.
+ */
 export function newErrors(before: readonly Finding[], after: readonly Finding[]): Finding[] {
   const key = (finding: Finding): string => `${finding.stage}|${finding.code ?? ""}|${finding.location?.pointer ?? ""}`;
   const known = new Set(before.filter((finding) => finding.severity === "error").map(key));
-  return after.filter((finding) => finding.severity === "error" && !known.has(key(finding)));
+  return after.filter((finding) => finding.severity === "error" && (finding.stage === "internal" || !known.has(key(finding))));
 }
 
 /** What stands between a proposal and Accept: null when nothing does, else the reason, in words. */
@@ -17,6 +20,8 @@ export function whyNotAccepted(asked: Revision, now: Revision | null, copy: "che
   if (now !== asked) return "The campaign changed after this was asked, so the proposal no longer fits it. Discard it and ask again.";
   if (copy === "checking") return "Checking the changed copy…";
   if (copy === "unchecked") return "Studio could not check the changed copy, so it is not offered.";
+  // An internal error means the check itself did not run (the engine host was lost), whatever the original showed.
+  if (copy.some((finding) => finding.stage === "internal" && finding.severity === "error")) return "Studio could not check the changed copy, so it is not offered.";
   const [first] = copy;
   if (first !== undefined) return `The changed copy would have an error the campaign does not have: ${first.message}`;
   return null;

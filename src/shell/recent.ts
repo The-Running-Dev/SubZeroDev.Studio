@@ -58,7 +58,7 @@ export class RecentFiles {
   }
 
   #queued(run: () => Promise<void>): Promise<void> {
-    const next = this.#queue.then(run, run);
+    const next = this.#queue.then(() => this.#settings.exclusive(run), () => this.#settings.exclusive(run));
     this.#queue = next;
     return next;
   }

@@ -59,6 +59,20 @@ describe("listModels", () => {
     expect(server.requests.map((each) => `${each.method} ${each.url}`)).toEqual(["GET /v1/models"]);
   });
 
+  it("gives up on a server that accepts the connection and never answers", async () => {
+    const silent = createServer();
+    const sockets = new Set<import("node:net").Socket>();
+    silent.on("connection", (socket) => sockets.add(socket));
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    const address = `http://127.0.0.1:${(silent.address() as AddressInfo).port}/v1`;
+    try {
+      expect(await listModels(address, new AbortController().signal, { timeoutMs: 150 })).toEqual({ ok: false, error: { kind: "unreachable", address } });
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => silent.close(resolve));
+    }
+  });
+
   it("S25.10: names the address that did not answer", async () => {
     const closed = createServer();
     await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));

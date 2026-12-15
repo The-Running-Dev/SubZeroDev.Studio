@@ -19,7 +19,6 @@ export class Assistants {
   readonly #calls: AssistantCalls;
   /** What each window is waiting on: a model list or a question. */
   readonly #running = new Map<number, AbortController>();
-  #queue: Promise<unknown> = Promise.resolve();
 
   constructor(settings: SettingsFiles, calls: AssistantCalls) {
     this.#settings = settings;
@@ -47,9 +46,7 @@ export class Assistants {
       const written = await this.#settings.writeSettings({ ...(stored ?? DEFAULT_SETTINGS), assistant: next });
       return written.ok ? { ok: true, value: next } : { ok: false, error: { kind: "file", error: written.error } };
     };
-    const done = this.#queue.then(run, run);
-    this.#queue = done;
-    return done;
+    return this.#settings.exclusive(run);
   }
 
   /** The models the server at `address` offers. */
@@ -63,8 +60,10 @@ export class Assistants {
     const asked = asRequest(request);
     if (asked === null) return failed({ kind: "bad-answer", reason: "not-in-form" });
     if (Buffer.byteLength(JSON.stringify(asked), "utf8") > MAX_REQUEST_BYTES) return failed({ kind: "too-large" });
-    const chosen = (await this.#settings.readSettings()).assistant ?? DEFAULT_ASSISTANT_SETTINGS;
-    return this.#run(windowId, (signal) => this.#calls.ask(chosen, asked, signal));
+    return this.#run(windowId, async (signal) => {
+      const chosen = (await this.#settings.readSettings()).assistant ?? DEFAULT_ASSISTANT_SETTINGS;
+      return signal.aborted ? { ok: false, error: { kind: "cancelled" } } : this.#calls.ask(chosen, asked, signal);
+    });
   }
 
   /** Closes the window's connection; its question ends as `cancelled`. */

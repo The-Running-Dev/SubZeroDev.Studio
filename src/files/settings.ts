@@ -18,6 +18,8 @@ export interface SettingsFiles {
    */
   readStoredSettings(): Promise<Settings | null | "unreadable">;
   writeSettings(settings: Settings): Promise<Result<void, FileError>>;
+  /** Runs a read-then-write of the settings alone: no other `exclusive` run overlaps it, so neither loses the other's change. */
+  exclusive<T>(run: () => Promise<T>): Promise<T>;
 }
 
 export interface SettingsFileOptions {
@@ -40,6 +42,8 @@ export function settingsFiles(path: string, options: SettingsFileOptions = {}): 
   const fileSystem = options.fileSystem ?? nodeFileSystem;
   /** The write in progress; the next waits for it, so writes land in the order asked. */
   let queue: Promise<unknown> = Promise.resolve();
+  /** The read-then-write in progress. */
+  let exclusiveQueue: Promise<unknown> = Promise.resolve();
 
   async function readStoredSettings(): Promise<Settings | null | "unreadable"> {
     let text: string;
@@ -62,6 +66,12 @@ export function settingsFiles(path: string, options: SettingsFileOptions = {}): 
     },
 
     readStoredSettings,
+
+    exclusive<T>(run: () => Promise<T>): Promise<T> {
+      const next = exclusiveQueue.then(run, run);
+      exclusiveQueue = next;
+      return next;
+    },
 
     writeSettings(settings) {
       const run = async (): Promise<Result<void, FileError>> => {

@@ -6,6 +6,7 @@ import { DEFAULT_ADDRESS, ask, listModels } from "../src/assistant/index.ts";
 import { settingsFiles } from "../src/files/settings.ts";
 import type { AssistantRequest } from "../src/shared/contract.ts";
 import { Assistants, DEFAULT_ASSISTANT_SETTINGS } from "../src/shell/assistants.ts";
+import { RecentFiles } from "../src/shell/recent.ts";
 import { startFakeModel, type FakeModel } from "./fake-model.ts";
 
 const request: AssistantRequest = {
@@ -81,6 +82,16 @@ describe("assistant questions", () => {
     expect(await team.ask(1, request)).toEqual({ ok: true, value: { reply: "ok", changes: [] } });
   });
 
+  it("a question given up while the settings are still being read is never sent", async () => {
+    server = await startFakeModel();
+    const team = assistants();
+    await team.save({ address: server.address, model: "m" });
+    const asked = team.ask(1, request);
+    team.stop(1);
+    expect(await asked).toEqual({ ok: false, error: { kind: "assistant", error: { kind: "cancelled" } } });
+    expect(server.requests).toHaveLength(0);
+  });
+
   it("each window has its own question, and closing a window gives its question up", async () => {
     server = await startFakeModel({ answer: { hang: true } });
     const team = assistants();
@@ -115,5 +126,21 @@ describe("assistant questions", () => {
   it("S25.1: lists the models of the chosen address", async () => {
     server = await startFakeModel({ models: ["a", "b-cloud", "c"] });
     expect(await assistants().models(1, server.address)).toEqual({ ok: true, value: ["a", "c"] });
+  });
+});
+
+describe("settings.json shared with the recent files", () => {
+  it("keeps both changes when the model is chosen while a recent file is added", async () => {
+    server = await startFakeModel();
+    const files = settingsFiles(path());
+    const team = new Assistants(files, { listModels, ask: (chosen, sent, signal) => ask(chosen, sent, signal) });
+    const recent = new RecentFiles(files, () => undefined, "win32");
+    for (let round = 0; round < 10; round += 1) {
+      const name = `C:\\campaigns\\c${round}.json`;
+      await Promise.all([team.save({ address: server.address, model: `m${round}` }), recent.add(name)]);
+      const stored = JSON.parse(await readFile(path(), "utf8")) as { recentFiles: string[]; assistant: { model: string } };
+      expect(stored.assistant.model).toBe(`m${round}`);
+      expect(stored.recentFiles[0]).toBe(name);
+    }
   });
 });
