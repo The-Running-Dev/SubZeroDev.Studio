@@ -252,6 +252,7 @@ uses, in document order. It is empty for every kind but `world-graph`.
 The assistant's request and the edit its answer becomes:
 
 ```ts
+// Exported from `src/document/assistant.ts`, not the contract, which holds types only.
 const MAX_REQUEST_BYTES = 6000;
 
 interface AssistantScene {
