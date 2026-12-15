@@ -56,6 +56,11 @@
           </form>
           <p id="assistant-setup" role="status"></p>
           <form id="assistant-ask" novalidate>
+            <fieldset id="assistant-targets">
+              <legend>Texts the assistant may change</legend>
+              <div id="assistant-target-list"></div>
+              <p id="assistant-targets-none"></p>
+            </fieldset>
             <label>Ask about the selected scene <textarea id="assistant-message" rows="3"></textarea></label>
             <div class="controls">
               <button id="assistant-send" type="submit" disabled>Ask</button>

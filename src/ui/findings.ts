@@ -65,7 +65,7 @@ export function describeStudioError(error: StudioError): string {
 const BAD_ANSWERS = {
   "cut-short": "The model's answer was cut short, so it could not be used. Ask again.",
   "not-in-form": "The model's answer was not in the form Studio needs, so it could not be used. Ask again.",
-  "unknown-target": "The model named text that is not in this scene, or named it twice, so its answer could not be used. Ask again.",
+  "unknown-target": "The model named text it was not allowed to change, or named it twice, so its answer could not be used. Ask again.",
 } as const;
 
 function describeAssistantError(error: AssistantError): string {

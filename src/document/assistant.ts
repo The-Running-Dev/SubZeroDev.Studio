@@ -33,20 +33,21 @@ interface Node {
 }
 
 /**
- * The request that asks about `sceneId`: the title, that scene, what the model may change and the message
- * always; then the scenes a story edge joins to it, in document order, each if it fits; then the scene's
+ * The request that asks about `sceneId`: the title, that scene, what the model may change (the `chosen` names
+ * that `assistantTargets` lists, in its order; none is allowed) and the message always; then the scenes a story edge joins to it, in document order, each if it fits; then the scene's
  * earlier turns, newest first, each if it fits. Too large when the first group alone passes the limit.
  */
 export function assistantRequest(
   document: PortableCampaign,
   sceneId: string,
+  chosen: readonly string[],
   turns: readonly AssistantTurn[],
   message: string,
 ): Result<BuiltRequest, { readonly kind: "too-large" }> {
   const scene = sceneOf(document, sceneId);
   const title = (document as { readonly catalog?: { readonly title?: unknown } }).catalog?.title;
   const base: AssistantRequest = {
-    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name), neighbours: [] },
+    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name).filter((name) => chosen.includes(name)), neighbours: [] },
     turns: [],
     message,
   };
@@ -138,6 +139,16 @@ function keyUses(document: PortableCampaign): Map<string, number> {
   };
   walk(document.campaign);
   return counts;
+}
+
+/** The names of the texts of `sceneId` the author may let the model change: the scene's text, then each choice's label. */
+export function assistantTargets(document: PortableCampaign, sceneId: string): readonly string[] {
+  return targetsOf(document, sceneId).map((target) => target.name);
+}
+
+/** Each of those texts as it reads now, for the author to choose by. */
+export function assistantTexts(document: PortableCampaign, sceneId: string): readonly { readonly name: string; readonly text: string }[] {
+  return targetsOf(document, sceneId).map((target) => ({ name: target.name, text: textOf(document, target.at) }));
 }
 
 /** What the model may change in the scene, each with the pointer of the key field it edits. */
