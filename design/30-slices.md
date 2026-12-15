@@ -506,10 +506,11 @@ Out of scope: reading a report back, history of batches, other formats.
 The third of the brief's tools, from S25. The order proves first that a model small enough for the
 author's own machine proposes text worth accepting, on one story scene. If it does not, the work stops
 there and the author decides. S25 showed that the model writes usable text when only a little may
-change, and damages labels when everything may, so S26 gives the author that control. After it come
-follow-up messages that remember the conversation, structural changes to a story, then simulations and
-worlds. Those are sliced when S26 has been tried, because what it shows decides their design (contract,
-*Unresolved*). The first assistant release needs all three kinds.
+change, and damages labels when everything may, so S26 gives the author that control. S27 lets the
+author refine an answer in further messages. After it come structural changes to a story, then
+simulations and worlds. Those are sliced when S27 has been tried, because how well the model follows a
+conversation decides their design (contract, *Unresolved*). The first assistant release needs all three
+kinds.
 
 ## S25 — Ask for a change to a scene's text and accept it
 Status: done
@@ -577,3 +578,38 @@ Acceptance:
 Out of scope: remembering earlier messages, remembering the choice after another scene is selected or after a restart,
 choosing every label at once, editing a suggestion before accepting it, asking again for one text alone, changes to the
 assistant's fixed instructions, adding or linking scenes and choices, simulations and worlds.
+
+## S27 — Refine an answer in further messages
+Status: todo
+Delivers: An author asks the assistant to change its own suggestion ("make that shorter", "go back to the first one")
+          and sees what they have said to each other about the scene.
+Touches: `document` (`assistantRequest`'s order), `ui` (the assistant view)
+Depends on: S26
+Acceptance:
+  - S27.1 After one answered message about Hollow Moon's `quarry-wave`, the second request the fake server receives
+    holds, before the new message, the first message and its whole answer, and nothing of a message about another
+    scene. A message that failed or was cancelled is in no later request.
+  - S27.2 For every Hollow Moon scene, with one earlier exchange whose answer is 600 bytes of new scene text, the
+    request holds that exchange and is at most 6,000 bytes. Linked scenes are left out instead, and the view names them.
+  - S27.3 When the exchanges do not all fit, the latest ones are sent in order with none missing between them, and the
+    view says how many earlier ones were left out. An older, shorter exchange is not sent in place of a newer one.
+  - S27.4 The view shows the selected scene's messages and answers, oldest first. Selecting another scene shows that
+    scene's, and selecting the first again shows the first's. An answer that arrives after another scene was selected
+    joins the scene it was asked about, and a proposal on screen names its scene.
+  - S27.5 Sending a message, a failed or cancelled one, and an answer in words alone each leave the proposal on screen,
+    with its kept texts. An answer that proposes new text replaces it. If the author accepts the old proposal while an
+    answer is awaited, the new one is shown as out of date and cannot be accepted.
+  - S27.6 An exchange stays after its proposal is accepted or discarded and after undo. After Accept, the next request
+    holds the scene's text as it now stands, and its proposal is made against the new revision.
+  - S27.7 "Start again" removes the selected scene's exchanges and no other's: the next request about it holds none.
+    It is not offered while an answer is awaited or when there are none. Opening another campaign removes all.
+  - S27.8 The conversation is in no file: after a restart it is empty, and the campaign file, layout, recovery copy and
+    `settings.json` hold none of it.
+  - S27.9 By hand, with the scene's text and two labels chosen, a real local model is asked about `start`, `town`,
+    `road`, `forest` and `camp`: "Make this more tense.", then "Make only the scene's text shorter.", each accepted,
+    then "Give me back your first version of the scene's text." The decision log records the model, the times, how
+    many second answers shorten the scene's text and leave both labels, and how many third answers give the first
+    one back.
+Out of scope: saving the conversation, one conversation across several scenes, telling the model which suggestions were
+accepted, editing or resending an earlier message, showing the answer as it arrives, changes to the assistant's fixed
+instructions, adding or linking scenes and choices, simulations and worlds.

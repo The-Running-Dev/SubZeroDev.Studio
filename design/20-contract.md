@@ -308,9 +308,10 @@ function proposalOf(document: PortableCampaign, sceneId: string, changes: Assist
   any other. None is allowed: the model can then only answer in words. The scene's text and labels are
   in the context whether chosen or not.
 - `assistantRequest` always includes the title, the selected scene, its targets and the message, and
-  returns `too-large` when those alone pass `MAX_REQUEST_BYTES`. It then adds neighbours in document
-  order, each if it fits, then the turns whose `sceneId` is the selected scene, newest first, until
-  one does not fit.
+  returns `too-large` when those alone pass `MAX_REQUEST_BYTES`. It then adds the turns whose
+  `sceneId` is the selected scene, newest first, until one does not fit, so the turns sent are always
+  the latest ones with none missing between them. Then it adds neighbours in document order, each if it
+  fits.
 - A neighbour is a scene of this document joined to the selected one by an edge of the story
   projection, in either direction. A scene of an included campaign is not one.
 - `proposalOf` takes the document the request was built from, and the answer's changes or those of them

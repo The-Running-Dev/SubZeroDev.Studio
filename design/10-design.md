@@ -207,7 +207,10 @@ version, the setup, any script and candidate, and the run records. Studio does n
 Nothing else about balancing is saved, and nothing is added to the campaign file.
 
 **Conversation.** One per window, never persisted: the exchanges so far, each with the scene it was
-about, the author's message and the model's answer. Opening another campaign clears it.
+about, the author's message and the model's answer. A message that failed or was cancelled is not in
+it. The view shows the selected scene's exchanges, oldest first. Accepting, discarding, editing and
+undo leave it as it is. "Start again" clears the selected scene's; opening another campaign clears all
+of it.
 
 **Assistant context.** What the model is told about the campaign, built from the document when the
 author sends a message: the campaign's title, the selected scene (its text, and its choices with
@@ -219,9 +222,13 @@ key the campaign uses in more than one place cannot be chosen, because changing 
 other places too. With no target chosen, the model can only answer in words.
 
 **Assistant request.** The context, the earlier exchanges about the same scene, and the new message.
-It is at most 6,000 bytes. The title, the selected scene and the message always go in whole; linked
-scenes are added in document order where they fit, then exchanges from the newest back. A linked
-scene is sent whole or not at all. The view names what was left out.
+It is at most 6,000 bytes. The title, the selected scene and the message always go in whole; exchanges
+are added from the newest back until one does not fit, then linked scenes in document order where they
+fit. An exchange or a linked scene is sent whole or not at all. The view names what was left out.
+
+Exchanges go before linked scenes because "make that shorter" means nothing without the exchange it
+refers to. The other way round, 16 of Hollow Moon's 85 scenes have so many links that an exchange with a
+200-character answer is never sent.
 
 The limit exists because a model server that is sent too much can drop the start of it without an
 error. At its usual settings Ollama holds 4,096 tokens for the question and the answer together;
@@ -397,9 +404,11 @@ themselves, asks for its address and lists the models it offers.
    server starts can take minutes, while it loads the model.
 4. `assistant` reads the answer. One that is not in the form, or names a target that was not listed,
    is an error: nothing of it is proposed.
-5. The view adds the exchange to the conversation. If the answer holds new text that differs from
-   the old, `document` makes one edit from it and applies it to a copy, and `engine-host` checks the
-   copy. The view shows each place with its old and new text, and any error the change would add.
+5. The view adds the exchange to the conversation, so the author's next message about this scene can
+   refer to it. If the answer holds new text that differs from the old, `document` makes one edit from
+   it and applies it to a copy, and `engine-host` checks the copy. The view shows the scene it is for,
+   each place with its old and new text, and any error the change would add. An earlier proposal stays
+   on screen until then, and stays if the message fails, is cancelled or is answered in words alone.
 6. The author can leave out any of the new texts, and take it back in. Each time, the edit is made
    again from the kept ones and a new copy is checked.
 
@@ -628,6 +637,13 @@ author asking, except the single automatic restart of `engine-host`.
       to 112 seconds against 15 to 38 for the scene's text alone.
     - Rejected: choosing before asking only. One bad label among several good ones would mean asking
       again and losing the good ones.
+23. **What a message gives up when the request is full** (2026-12-16, after S26). Chosen: the linked
+    scenes, and only then the oldest exchanges.
+    - Rejected: giving up the exchanges before the linked scenes, as this design had it until S26. On
+      Hollow Moon's most linked scenes the model would not remember the message before.
+    - Rejected: a share of the request kept for each. Two limits to explain, and either can stand empty
+      while the other is full.
+    - Rejected: sending only the last answer's text. The author could not return to an earlier one.
 
 ## Open questions
 
@@ -655,6 +671,13 @@ Asked to make "this scene's text" more tense, it changed only the scene's text i
 38 seconds. Asked to "make this more tense", it rewrote every target in five of the seven, in up to 112
 seconds, and many labels lost their meaning ("Travel to Thorn camp" became "Bivouac at Thorn Camp").
 What the model may change decides both the quality and the wait, so the author sets it.
+
+After S26 the same model was asked about five scenes, with the scene's text alone chosen: "Make this more
+tense.", then "Make it half as long.", then "I liked your first version better. Give me that one again."
+With the earlier exchanges in the request, each second answer shortened the first one and each third gave
+the first one back word for word, in 6 to 12 seconds. Without them, the second shortened the original text
+and the third proposed nothing. How it follows a conversation about several texts at once, or after the
+author has accepted some, has not been tried; S27 does that.
 
 Nothing else is open. The four left open when this design merged were answered on 2026-12-12 and are recorded in
 [the decision log](90-decisions.md): the platforms and signing (*Distribution*), included
