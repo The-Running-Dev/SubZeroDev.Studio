@@ -76,7 +76,8 @@ Each one names the module that keeps it, and each can be checked by an assertion
     `document`, `revision`, `dirty`, the undo history and the campaign file as they were. — `ui`
 31. **Accepting a proposal is one edit on its own base.** A proposal is applied only through
     `applyEdit`, only while the current revision equals its `baseRevision`, and only after a check of
-    the copy gave no error finding that the current findings lack. — `ui`
+    the copy gave no error finding that the current findings lack. The edit applied is the one whose
+    copy was checked: the texts the author keeps, and no other. — `ui`
 32. **Only the selection and its neighbours are sent.** Every string of the campaign in an
     `AssistantRequest`'s `context` is the campaign's title, or belongs to the selected scene or to a
     scene one edge from it. Its `turns` are all about the selected scene. — `document`
@@ -86,8 +87,8 @@ Each one names the module that keeps it, and each can be checked by an assertion
     whose host is `127.0.0.1`, `localhost` or `[::1]`, follows no redirect, and asks for no model whose
     tag is `cloud` or ends in `-cloud`. — `assistant`
 35. **The model names targets, not paths.** A proposal changes only the text of targets listed in the
-    request it answers. An answer that names any other target, or one target twice, proposes nothing.
-    — `assistant`
+    request it answers, and a request lists only targets the author chose. An answer that names any
+    other target, or one target twice, proposes nothing. — `assistant`, `document`, `ui`
 36. **Conversations are not kept.** No message, answer or proposal is written to disk or to a log.
     — `ui`, `assistant`
 
@@ -263,7 +264,7 @@ interface AssistantScene {
 interface AssistantContext {
   readonly campaignTitle: string;        // `catalog.title`
   readonly scene: AssistantScene;
-  readonly targets: readonly string[];   // "scene.text" and "choice.<choice id>.label", in document order
+  readonly targets: readonly string[];   // the chosen ones of `assistantTargets`, in its order
   readonly neighbours: readonly AssistantScene[];
 }
 interface AssistantReply {
@@ -285,9 +286,11 @@ interface BuiltRequest {
   readonly leftOut: { readonly sceneIds: readonly string[]; readonly turns: number };
 }
 
+function assistantTargets(document: PortableCampaign, sceneId: string): readonly string[];
 function assistantRequest(
   document: PortableCampaign,
   sceneId: string,
+  chosen: readonly string[],
   turns: readonly AssistantTurn[],
   message: string,
 ): Result<BuiltRequest, { readonly kind: "too-large" }>;
@@ -298,14 +301,20 @@ interface Proposal { readonly edit: Edit; readonly texts: readonly ProposedText[
 function proposalOf(document: PortableCampaign, sceneId: string, changes: AssistantReply["changes"]): Proposal | null;
 ```
 
+- `assistantTargets` gives every target the author may choose in the scene: `scene.text`, then
+  `choice.<choice id>.label` for each choice, in document order. A text whose key the document uses more
+  than once is not one, nor is the label of a choice whose id another choice of the scene also has.
+- `assistantRequest` lists as `targets` the names in `chosen` that `assistantTargets` gives, and ignores
+  any other. None is allowed: the model can then only answer in words. The scene's text and labels are
+  in the context whether chosen or not.
 - `assistantRequest` always includes the title, the selected scene, its targets and the message, and
   returns `too-large` when those alone pass `MAX_REQUEST_BYTES`. It then adds neighbours in document
   order, each if it fits, then the turns whose `sceneId` is the selected scene, newest first, until
   one does not fit.
 - A neighbour is a scene of this document joined to the selected one by an edge of the story
   projection, in either direction. A scene of an included campaign is not one.
-- A choice whose id another choice of the scene also has gives no target.
-- `proposalOf` takes the document the request was built from. It drops a change whose text is the
+- `proposalOf` takes the document the request was built from, and the answer's changes or those of them
+  the author keeps. It drops a change whose text is the
   text already there and returns `null` when none is left. Its edit is the `setText` edits joined
   into one, labelled `Apply the assistant's changes to <scene id>`.
 
@@ -823,7 +832,7 @@ The design does not yet determine these signatures:
    descriptor that the form generator reads is decided in `/plan`.
 3. **The AI assistant beyond a story's text.** The surface above covers text changes to one story
    scene. What a request and an answer hold for structural story changes, for simulations and for
-   worlds is designed after S25, and may extend `AssistantContext`, `AssistantReply` and `proposalOf`.
+   worlds is designed after the story-text slices, and may extend `AssistantContext`, `AssistantReply` and `proposalOf`.
 4. **Kind adapters.** How each adapter derives parameter values from a kind's projection, the
    metric ids, and which view field each reads are pinned by test for each kind against engine 0.19.2
    (S17, S18, S19).
