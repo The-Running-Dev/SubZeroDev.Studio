@@ -1,8 +1,9 @@
 name: Check
 
-# Every pull request is checked for whitespace errors, for relative Markdown links whose target is
-# missing or outside the repository, and by the editor's typecheck, build and tests. The window
-# tests start Electron, so they run under a virtual display (`test:ci`) with the sandbox allowed.
+# Every pull request is checked for whitespace errors, by the documentation gate (relative links,
+# heading anchors and product-name casing; rules in .config/DocumentationRules.psd1), and by the
+# editor's typecheck, build and tests. The window tests start Electron, so they run under a virtual
+# display (`test:ci`) with the sandbox allowed.
 # The checks run in the shared node-ci workflow; `Check` is the one job the branch ruleset requires.
 
 on:
@@ -24,7 +25,7 @@ jobs:
       cache: npm
       pre-build: |
         ./build/Test-Whitespace.ps1
-        ./build/Test-MarkdownLink.ps1
+        ./build/Test-Documentation.ps1
         ./build/Initialize-ElectronSandbox.ps1
       scripts: typecheck test:ci
       timeout-minutes: 15
