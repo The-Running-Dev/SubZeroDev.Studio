@@ -77,8 +77,8 @@ Each one names the module that keeps it, and each can be checked by an assertion
 31. **Accepting a proposal is one edit on its own base.** A proposal is applied only through
     `applyEdit`, only while the current revision equals its `baseRevision`, and only after a check of
     the copy gave no error finding that the current findings lack. The edit applied is the one whose
-    copy was checked: the texts, the new scene and its effects that the author keeps, and nothing
-    else. — `ui`
+    copy was checked: the texts, the new scene and its effects or the new ending that the author
+    keeps, and nothing else. — `ui`
 32. **Only the selection and its neighbours are sent.** Every string of the campaign in an
     `AssistantRequest`'s `context` is the campaign's title, belongs to the selected scene or to a
     scene one edge from it, or belongs to the declaration of a variable the author picked for it. Its
@@ -89,9 +89,9 @@ Each one names the module that keeps it, and each can be checked by an assertion
     whose host is `127.0.0.1`, `localhost` or `[::1]`, follows no redirect, and asks for no model whose
     tag is `cloud` or ends in `-cloud`. — `assistant`
 35. **The model names targets, not paths.** A proposal changes only the text of targets listed in the
-    request it answers, and adds only what invariants 37 and 38 allow. A request lists only targets the author
-    chose. An answer that names any
-    other target, or one target twice, proposes nothing. — `assistant`, `document`, `ui`
+    request it answers, and adds only what invariants 37, 38 and 39 allow. A request lists only targets
+    the author chose. An answer that names any other target, or one target twice, proposes nothing. —
+    `assistant`, `document`, `ui`
 36. **Conversations are not kept.** No message, answer or proposal is written to disk or to a log.
     — `ui`, `assistant`
 37. **A new scene comes only when allowed, and always has a way on.** An answer adds a scene only when its
@@ -102,6 +102,11 @@ Each one names the module that keeps it, and each can be checked by an assertion
     variable its request lists. It adds or subtracts a safe integer of at least 1 for an `int`, and sets
     `true` or `false` for a `bool` or one of the declared values for an `enum`. A choice has at most three.
     An answer with any effect that breaks this proposes nothing. — `assistant`, `document`
+39. **A new ending comes only when allowed, and never beside a new scene.** An answer adds an ending
+    only when its request has `newEnding`, and then at most one, with an outcome of `win`, `loss` or
+    `neutral`, no `next` and no `effects`, not even empty ones, and no text or label empty or blank. Any
+    other answer that adds one proposes nothing. No request has both `newEnding` and `places`. Studio
+    allocates every id and key. — `assistant`, `document`, `ui`
 
 ## Public surface
 
@@ -166,6 +171,20 @@ function locate(document: PortableCampaign, enginePath: string): Location | null
 ```
 
 `at` and `Location.pointer` are JSON Pointers into the document.
+
+How a story's ending counts for the player:
+
+```ts
+type EndingOutcome = "win" | "loss" | "neutral";
+
+function endingOutcome(document: PortableCampaign, nodeId: string): EndingOutcome | null;
+function setOutcome(document: PortableCampaign, nodeId: string, outcome: EndingOutcome): Edit;
+```
+
+- `endingOutcome` gives the outcome the engine uses: the one the ending declares, or `neutral` where it
+  declares none. It is `null` for anything but an `ending` node of the document.
+- `setOutcome` writes `outcome` on the `ending` node it is given, and changes nothing else. For any
+  other node its edit has no operations.
 
 World-graph maps and their edits:
 
@@ -288,6 +307,7 @@ interface AssistantContext {
   readonly neighbours: readonly AssistantScene[];
   readonly places?: readonly string[];   // scene ids; absent unless the author allows a new scene
   readonly variables?: readonly AssistantVariable[]; // 1 to 4; absent without `places` or with none picked
+  readonly newEnding?: true;             // absent unless the author allows a new ending; never with `places`
 }
 interface AssistantEffect {
   readonly variable: string;             // a name from `variables`
@@ -304,10 +324,16 @@ interface AssistantNewScene {
     readonly goto: string;               // from `places`
   }[];
 }
+interface AssistantNewEnding {
+  readonly label: string;                // of the new choice in the selected scene
+  readonly text: string;                 // of the ending
+  readonly outcome: EndingOutcome;
+}
 interface AssistantReply {
   readonly reply: string;
   readonly changes: readonly { readonly target: string; readonly text: string }[];
-  readonly additions?: readonly AssistantNewScene[]; // at most one; absent when the request has no `places`
+  // At most one: a scene when the request has `places`, an ending when it has `newEnding`, else absent.
+  readonly additions?: readonly (AssistantNewScene | AssistantNewEnding)[];
 }
 interface AssistantTurn {
   readonly sceneId: string;
@@ -333,23 +359,24 @@ function assistantRequest(
   chosen: readonly string[],
   turns: readonly AssistantTurn[],
   message: string,
-  newScene?: boolean,                    // false when left out
+  adding?: "scene" | "ending",           // what the author allows; nothing new when left out
   variables?: readonly string[],         // the names picked; none when left out
 ): Result<BuiltRequest, { readonly kind: "too-large" }>;
 
 interface ProposedText { readonly target: string; readonly at: string; readonly before: string; readonly after: string }
 interface ProposedScene extends AssistantNewScene { readonly sceneId: string; readonly choiceId: string }
+interface ProposedEnding extends AssistantNewEnding { readonly sceneId: string; readonly choiceId: string }
 interface Proposal {
   readonly edit: Edit;
   readonly texts: readonly ProposedText[];
-  readonly added: ProposedScene | null;
+  readonly added: ProposedScene | ProposedEnding | null;
 }
 
 function proposalOf(
   document: PortableCampaign,
   sceneId: string,
   changes: AssistantReply["changes"],
-  addition?: AssistantNewScene,
+  addition?: AssistantNewScene | AssistantNewEnding,
 ): Proposal | null;
 ```
 
@@ -359,11 +386,14 @@ function proposalOf(
 - `assistantRequest` lists as `targets` the names in `chosen` that `assistantTargets` gives, and ignores
   any other. None is allowed: the model can then only answer in words. The scene's text and labels are
   in the context whether chosen or not.
-- `canAddScene` is true when the scene is a `choice` node of the document. With `newScene` true and
-  `canAddScene` true, `assistantRequest` gives `places`: the selected scene's id, which always goes in,
-  then the id of each neighbour in the request whose node is a `choice` or an `ending`, in document order.
-  Such a neighbour and its id are fitted together: both go in or neither does. Otherwise there is no
-  `places` field, and the request is the one built without `newScene`.
+- `canAddScene` is true when the scene is a `choice` node of the document, for a new scene and a new
+  ending alike. With `adding` `"scene"` and `canAddScene` true, `assistantRequest` gives `places`: the
+  selected scene's id, which always goes in, then the id of each neighbour in the request whose node is
+  a `choice` or an `ending`, in document order. Such a neighbour and its id are fitted together: both go
+  in or neither does. Otherwise there is no `places` field.
+- With `adding` `"ending"` and `canAddScene` true, the context has `newEnding: true` and neither `places` nor
+  `variables`, whatever names are passed. Otherwise there is no `newEnding` field. Where `canAddScene` is
+  false, the request is the one built without `adding`.
 - `assistantVariables` gives each variable the document declares, in document order. An `enum` without
   values, and a declaration of any other type, is left out.
 - When the request has `places`, it lists as `variables` the entries of `assistantVariables` whose names
@@ -380,12 +410,14 @@ function proposalOf(
   those of them the author keeps. It drops a change whose text is the text already there, and returns
   `null` when no change is left and there is no addition. Its edit is the `setText` edits joined into
   one, then for an addition those that add the scene (`newSceneId`), its text, its choices in order and
-  their labels, and the choice to it at the end of the selected scene's list. Each is made against the
-  document as the ones before it leave it. A choice with effects gets an engine `effects` list in the same
-  order: `{ op: "increment", var, by }` for `add`, `{ op: "decrement", var, by }` for `subtract` and
-  `{ op: "set", var, value }` for `set`. One without gets no such field. To leave an effect out, the caller
-  passes the addition without it. The edit is labelled `Apply the assistant's changes to <scene id>`.
-- It returns `null` when the addition breaks invariant 37, the selected scene is not a `choice` node,
+  their labels, and the choice to it at the end of the selected scene's list. For an ending they are
+  those that add it, with one new id as its node id and its `endingId`, its outcome, its text and the
+  same choice. Each is made against the document as the ones before it leave it. A choice with effects
+  gets an engine `effects` list in the same order: `{ op: "increment", var, by }` for `add`,
+  `{ op: "decrement", var, by }` for `subtract` and `{ op: "set", var, value }` for `set`. One without
+  gets no such field. To leave an effect out, the caller passes the addition without it. The edit is
+  labelled `Apply the assistant's changes to <scene id>`.
+- It returns `null` when the addition breaks invariant 37 or 39, the selected scene is not a `choice` node,
   a `goto` names no scene of the document, or an effect breaks invariant 38 for the variables the document
   declares.
 
@@ -615,8 +647,16 @@ function ask(settings: AssistantSettings, request: AssistantRequest, signal: Abo
   choice. When the request has none, the instructions and the format are those without them. An answer
   that leaves `effects` out, or gives an empty list, changes nothing, whether or not the request has
   `variables`; either way the reply has no `effects` field there.
-- The `turns` are sent as they are, so an earlier answer that added a scene is sent with it and its
-  effects whether or not this request has `places` or the same `variables`.
+- When the request has `newEnding`, the format requires `additions`, a list of at most one with a
+  `label`, a `text` and an `outcome` that is one of the three. The instructions say to add an ending
+  only when asked, that the story stops there and it has no choices, and what each outcome means: `win`
+  when the player reaches what the story is about, `loss` when the player fails or dies, `neutral` for
+  neither. A request without `newEnding` gets the instructions and the format the bullets above give it,
+  unchanged.
+- An addition with an `outcome` is an ending and any other is a scene, for `ask`, `proposalOf` and the view
+  alike. One with both an `outcome` and a `next` or `effects` is `not-in-form`.
+- The `turns` are sent as they are, so an earlier answer that added a scene or an ending is sent with it
+  whole, whatever this request allows.
 - `ask` sends the campaign's text as data under fixed instructions. Text in a campaign that reads
   like an instruction can at most change the words of an answer (invariant 35).
 - Aborting the signal closes the connection and gives `cancelled`. Five minutes with nothing
@@ -879,7 +919,7 @@ type AssistantError =
 | `busy` | The window already has a question open | Yes, after it ends | Offer to cancel it |
 | `cancelled` | The author cancelled, or the window moved on | Yes | Put the message back in the box |
 | `timeout` | Five minutes passed with nothing received | Yes, by the author | Say that the model stopped answering |
-| `bad-answer` | The answer hit the token limit (`cut-short`), is not the required JSON or adds a scene in a form invariant 37 or an effect in a form invariant 38 refuses (`not-in-form`), names a target, place or variable the request does not list, names a target twice, or adds a scene when the request lists no places (`unknown-target`) | Yes, by the author | Say that the answer could not be used; offer to ask again |
+| `bad-answer` | The answer hit the token limit (`cut-short`), is not the required JSON or adds a scene, an effect or an ending in a form invariant 37, 38 or 39 refuses, a scene where only an ending is allowed and the reverse included (`not-in-form`), names a target, place or variable the request does not list, names a target twice, or adds anything when the request has neither `places` nor `newEnding` (`unknown-target`) | Yes, by the author | Say that the answer could not be used; offer to ask again |
 | `server` | The server answers any other error status, a redirect included | As the author judges | Show its message |
 
 ### `bridge` — `StudioError`
@@ -913,11 +953,11 @@ The design does not yet determine these signatures:
 2. **Simulation table descriptors.** `TableProjection` names a table by pointer; the form's
    column types, enums and references come from the vendored schema. The shape of the
    descriptor that the form generator reads is decided in `/plan`.
-3. **The AI assistant beyond a story scene and one new scene.** The surface above covers text changes to
-   one story scene and one new scene from it with its effects. What a request and an answer hold for
-   requirements, for other changes to a story's shape, for simulations and for worlds is designed after
-   S29 has been tried, and may extend
-   `AssistantContext`, `AssistantReply` and `proposalOf`.
+3. **The AI assistant beyond a story scene and one new scene or ending.** The surface above covers text
+   changes to one story scene and, from it, one new scene with its effects or one new ending. What a
+   request and an answer hold for requirements, for other changes to a story's shape, for simulations
+   and for worlds is designed after S30 has been tried, and may extend `AssistantContext`,
+   `AssistantReply` and `proposalOf`.
 4. **Kind adapters.** How each adapter derives parameter values from a kind's projection, the
    metric ids, and which view field each reads are pinned by test for each kind against engine 0.19.2
    (S17, S18, S19).

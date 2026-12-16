@@ -716,3 +716,57 @@ Acceptance:
 Out of scope: requirements on a choice, warnings other than the two in S29.4, setting a whole number to a value,
 copying one variable to another, declaring a new variable, effects on a choice or a branch that already exists, changing
 an effect's amount before accepting it, choosing variables for the author, and everything S28 leaves out.
+
+## S30 — Let the assistant draft an ending
+Status: todo
+Delivers: An author asks for a way the story can end here ("let the player eat the pale berries and die") and gets a
+          drafted ending, the choice that leads to it and whether it is a win, a loss or neither, to accept in one step
+          or leave. They can change that on any ending of the story.
+Touches: `document` (`endingOutcome`, `setOutcome`, `assistantRequest`, `proposalOf`), `assistant` (`ask`), `ui` (the
+         assistant view, the story editor)
+Depends on: S29
+Acceptance:
+  - S30.1 With Hollow Moon's `town` selected, the view offers "Add one new ending" beside "Add one new scene", both off.
+    Turning either on turns the other off, and turning the ending on removes the variables offered and their picks. It
+    stays on for the next message about `town`; it is off after another scene is selected and then `town` again, and
+    after a proposal with a new ending or a new scene kept is accepted. With a branch (`road-arrive`) or an ending
+    (`fallen`) selected, it is not offered.
+  - S30.2 The message is "Let the player settle down with the blacksmith's widow and leave the war to others.", only the
+    scene's text is chosen and there is no earlier exchange. With both options off, and with the new scene on with and
+    without `gold` picked, the body the fake server receives is, byte for byte, the one the code before this slice sends,
+    stored as a test fixture. With the ending on, its campaign data
+    has `newEnding` true and no `places` or `variables`, the request is at most 6,000 bytes, and the format allows at
+    most one addition, with exactly a label, a text and an outcome that is `win`, `loss` or `neutral`.
+  - S30.3 For each of Hollow Moon's 37 choice scenes, with the ending on and one earlier exchange whose answer adds an
+    ending of 600 bytes of text, the request holds that exchange and is at most 6,000 bytes.
+  - S30.4 An answer about `town` that adds an ending with the label "Rest by the fire" and the outcome `neutral` shows the
+    label, the ending's text and "neutral". The document, revision, unsaved mark, undo history and campaign file are
+    unchanged.
+  - S30.5 Accept makes one undo step: `town` has 28 choices, the last labelled "Rest by the fire" and going to a new node
+    whose id and `endingId` are `ending`, whose kind is `ending`, whose `outcome` is `neutral` and whose text is exactly the
+    one shown. In a playtest, picking that choice ends the story. Undo gives back the document as it was. With an
+    ending proposed from `camp` instead, the engine's checks of the copy give no error and one warning more than for the
+    campaign as it is, that the new ending was not shown reachable, and Accept is offered.
+  - S30.6 An answer with new text for `scene.text` and a new ending shows both kept. With either left out, Accept makes
+    only the other, after a check of exactly that. With both left out, Accept is not offered and the view says why.
+  - S30.7 Each of these answers proposes nothing and says it could not be used. With both options off: an ending. With the
+    new scene on: an ending. With the ending on: a scene with one choice, two endings, an ending with a `next` or an
+    `effects` list, empty or not, no outcome, the outcome `draw`, and an empty or blank label or text.
+  - S30.8 After an answer that added an ending, "Make the ending shorter." with the option still on sends that whole answer
+    before the new message, and the new answer replaces the proposal. The conversation shows the ending of the earlier
+    answer with its outcome. With both options off, or the new scene on, the earlier answer is still sent whole.
+  - S30.9 In the story editor every ending has a list labelled "outcome" with win, loss and neutral. `fallen` shows loss and
+    `beacon-lit` win, and no choice scene or branch has the list. Setting
+    `fallen` to win changes only its `outcome` in the document, in one undo step; undo puts loss back in the document and on
+    screen. An ending that declares no outcome, such as one made with "Add ending", shows neutral, and saving the campaign
+    without touching it writes no `outcome`.
+  - S30.10 By hand, a real local model is asked, with the ending on and the scene's text chosen: `start` "Let the player turn
+    back and go home, giving up the quest.", `town` the message of S30.2, `cross` "Let the player kneel and swear to serve
+    the hollow king, and so lose.", `forest` "Let the player eat the pale berries and die.", `camp` "Let the player free the
+    prisoners, who take back the coast with them. The player wins." and `ruins` "Add an ending here." `town` is followed by
+    "Make it a sad ending instead.", `ruins` by "Make it a win.", the rest by "Make the ending shorter." The decision log
+    records the model, the times, how many answers add one ending, how many have the fitting outcome, how many second
+    answers do as asked in both text and outcome, and how many of the endings the author would keep.
+Out of scope: an ending and a new scene in one message, effects or requirements on the choice that leads to the ending, a
+choice to an ending that already exists, changing an `endingId`, the `exits` of a campaign that includes this one, editing
+a suggestion before accepting it, warnings about a text that does not read as an ending, and everything S29 leaves out.
