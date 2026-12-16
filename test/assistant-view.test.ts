@@ -1,7 +1,7 @@
 // S25.6's rules for when Accept is offered, without a window.
 import { describe, expect, it } from "vitest";
-import type { Finding } from "../src/shared/contract.ts";
-import { defaultChosen, newErrors, settle, whyNotAccepted } from "../src/ui/assistant.ts";
+import type { AssistantTurn, Finding } from "../src/shared/contract.ts";
+import { defaultChosen, exchangesOf, leftOutText, newErrors, settle, whyNotAccepted, withoutScene } from "../src/ui/assistant.ts";
 
 const finding = (severity: Finding["severity"], code: string, pointer: string, message = code): Finding => ({ stage: "schema", severity, code, message, location: { pointer } as Finding["location"] });
 
@@ -51,5 +51,28 @@ describe("choosing and keeping texts (S26.1, S26.7)", () => {
     expect(current.copy).toBe("checking");
     expect(settle(current, 2, [])).toBe(true);
     expect(current.copy).toEqual([]);
+  });
+});
+
+describe("the conversation (S27.4, S27.7)", () => {
+  const turn = (sceneId: string, message: string): AssistantTurn => ({ sceneId, message, answer: { reply: `re ${message}`, changes: [] } });
+  const all = [turn("a", "one"), turn("b", "two"), turn("a", "three")];
+
+  it("S27.4: shows the selected scene's exchanges oldest first, and another scene's when that is selected", () => {
+    expect(exchangesOf(all, "a").map((each) => each.message)).toEqual(["one", "three"]);
+    expect(exchangesOf(all, "b").map((each) => each.message)).toEqual(["two"]);
+    expect(exchangesOf(all, "c")).toEqual([]);
+  });
+
+  it("S27.7: Start again removes the selected scene's exchanges and no other's", () => {
+    expect(withoutScene(all, "a").map((each) => each.message)).toEqual(["two"]);
+    expect(withoutScene(all, "c")).toEqual(all);
+  });
+
+  it("S27.3: says which linked scenes and how many earlier exchanges were left out, or nothing", () => {
+    expect(leftOutText({ sceneIds: [], turns: 0 })).toBe("");
+    expect(leftOutText({ sceneIds: ["x", "y"], turns: 0 })).toBe("Left out to fit: x, y.");
+    expect(leftOutText({ sceneIds: [], turns: 1 })).toBe("1 earlier message and its answer left out to fit.");
+    expect(leftOutText({ sceneIds: ["x"], turns: 3 })).toBe("3 earlier messages and their answers left out to fit. Left out to fit: x.");
   });
 });

@@ -3,7 +3,7 @@
 // and then it is one edit (invariants 30 and 34). Asking, cancelling, failing and discarding change nothing.
 import { applyOperations } from "../document/patch.js";
 import { assistantRequest, assistantTargets, assistantTexts, proposalOf, type Proposal } from "../document/assistant.js";
-import type { AssistantReply, AssistantSettings, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
+import type { AssistantReply, AssistantSettings, AssistantTurn, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
 
 /**
  * The errors `after` has that `before` does not: a finding is the same one if it has the same stage, code and place.
@@ -41,6 +41,25 @@ export function settle(current: { run: number; copy: unknown }, started: number,
   if (current.run !== started) return false;
   current.copy = copy;
   return true;
+}
+
+/** The exchanges about one scene, oldest first. */
+export function exchangesOf(turns: readonly AssistantTurn[], sceneId: string): AssistantTurn[] {
+  return turns.filter((turn) => turn.sceneId === sceneId);
+}
+
+/** The conversation without that scene's exchanges. */
+export function withoutScene(turns: readonly AssistantTurn[], sceneId: string): AssistantTurn[] {
+  return turns.filter((turn) => turn.sceneId !== sceneId);
+}
+
+/** What the view says was left out of a request to fit it: earlier exchanges, and linked scenes. Empty when nothing was. */
+export function leftOutText(leftOut: { readonly sceneIds: readonly string[]; readonly turns: number }): string {
+  const parts: string[] = [];
+  if (leftOut.turns === 1) parts.push("1 earlier message and its answer left out to fit.");
+  else if (leftOut.turns > 1) parts.push(`${leftOut.turns} earlier messages and their answers left out to fit.`);
+  if (leftOut.sceneIds.length > 0) parts.push(`Left out to fit: ${leftOut.sceneIds.join(", ")}.`);
+  return parts.join(" ");
 }
 
 type Describe = (error: StudioError) => string;
@@ -99,7 +118,10 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const elapsed = element<HTMLSpanElement>("assistant-elapsed");
   const status = element<HTMLParagraphElement>("assistant-status");
   const leftOut = element<HTMLParagraphElement>("assistant-left-out");
+  const conversation = element<HTMLOListElement>("assistant-conversation");
+  const restart = element<HTMLButtonElement>("assistant-restart");
   const reply = element<HTMLParagraphElement>("assistant-reply");
+  const proposalFor = element<HTMLParagraphElement>("assistant-proposal-for");
   const changes = element<HTMLTableElement>("assistant-changes");
   const acceptButton = element<HTMLButtonElement>("assistant-accept");
   const discard = element<HTMLButtonElement>("assistant-discard");
@@ -113,6 +135,9 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   let waiting: Asked | null = null;
   let timer: number | null = null;
   let shown: Shown | null = null;
+  /** The exchanges so far, of every scene, oldest first. They live only here: nothing of them is saved (S27.8). */
+  let turns: AssistantTurn[] = [];
+  let conversationDrawn = "";
   /** The scene whose texts are chosen, and the names chosen: the author's choice, kept while that scene stays selected. */
   let chosenFor: string | null = null;
   let targetsDrawn = "";
@@ -137,6 +162,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     send.disabled = !askable() || !here;
     cancel.disabled = waiting === null;
     message.readOnly = false;
+    renderConversation();
     if (shown === null) {
       acceptButton.disabled = true;
       discard.disabled = true;
@@ -147,6 +173,24 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       discard.disabled = false;
       reason.textContent = why ?? "";
     }
+  };
+  const renderConversation = (): void => {
+    const own = campaign !== null && selected !== null ? exchangesOf(turns, selected) : [];
+    restart.disabled = waiting !== null || own.length === 0;
+    const drawn = JSON.stringify(own);
+    if (drawn === conversationDrawn) return;
+    conversationDrawn = drawn;
+    conversation.replaceChildren(
+      ...own.map((turn) => {
+        const item = document.createElement("li");
+        const asked = document.createElement("p");
+        asked.textContent = `You: ${turn.message}`;
+        const answered = document.createElement("p");
+        answered.textContent = `Assistant: ${turn.answer.reply}`;
+        item.append(asked, answered);
+        return item;
+      }),
+    );
   };
   const renderTargets = (): void => {
     const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
@@ -189,6 +233,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const clearProposal = (): void => {
     shown = null;
     reply.textContent = "";
+    proposalFor.textContent = "";
     leftOut.textContent = "";
     changes.replaceChildren();
   };
@@ -288,8 +333,8 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       say("Write what you want to ask first.");
       return;
     }
-    const built = assistantRequest(campaign.document, selected, [...chosen], [], text);
-    clearProposal();
+    // An earlier proposal stays on screen until a new one replaces it (S27.5).
+    const built = assistantRequest(campaign.document, selected, [...chosen], turns, text);
     if (!built.ok) {
       say(describeError({ kind: "assistant", error: built.error }));
       render();
@@ -299,7 +344,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     const mine = generation;
     waiting = asked;
     message.value = "";
-    leftOut.textContent = built.value.leftOut.sceneIds.length === 0 ? "" : `Left out to fit: ${built.value.leftOut.sceneIds.join(", ")}.`;
+    leftOut.textContent = leftOutText(built.value.leftOut);
     const began = Date.now();
     const tick = (): void => {
       elapsed.textContent = `${Math.floor((Date.now() - began) / 1000)} s`;
@@ -324,17 +369,22 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       render();
       return;
     }
+    // The exchange joins the scene it was asked about, whichever scene is selected now (S27.4).
+    turns = [...turns, { sceneId: asked.sceneId, message: asked.message, answer: answer.value }];
     present(asked, answer.value);
   };
 
   const present = (asked: Asked, answer: AssistantReply): void => {
-    reply.textContent = answer.reply;
     const proposal = proposalOf(asked.document, asked.sceneId, answer.changes);
     if (proposal === null) {
+      // Words alone leave an earlier proposal as it was.
       say("The model answered without proposing a change to this scene.");
       render();
       return;
     }
+    clearProposal();
+    reply.textContent = answer.reply;
+    proposalFor.textContent = `Proposal for ${asked.sceneId}.`;
     say("The model proposes this change. Nothing has been applied. Untick a text to leave it out.");
     const current: Shown = { asked, answer, proposed: proposal.texts.map((text) => text.target), kept: new Set(proposal.texts.map((text) => text.target)), proposal, original: null, run: 0, copy: "checking" };
     shown = current;
@@ -367,6 +417,11 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   });
   cancel.addEventListener("click", () => {
     void studio.cancelAssistant();
+  });
+  restart.addEventListener("click", () => {
+    if (selected === null || waiting !== null) return;
+    turns = withoutScene(turns, selected);
+    render();
   });
   discard.addEventListener("click", () => {
     clearProposal();
@@ -423,6 +478,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       selected = null;
       const wasWaiting = waiting !== null;
       waiting = null;
+      turns = [];
       stopTimer();
       clearProposal();
       say("");

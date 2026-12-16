@@ -580,7 +580,7 @@ choosing every label at once, editing a suggestion before accepting it, asking a
 assistant's fixed instructions, adding or linking scenes and choices, simulations and worlds.
 
 ## S27 — Refine an answer in further messages
-Status: todo
+Status: done
 Delivers: An author asks the assistant to change its own suggestion ("make that shorter", "go back to the first one")
           and sees what they have said to each other about the scene.
 Touches: `document` (`assistantRequest`'s order), `ui` (the assistant view)
