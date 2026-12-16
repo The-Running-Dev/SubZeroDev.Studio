@@ -3,7 +3,8 @@
 Studio is a desktop app that lets an author open, edit, check, play and save a Game Engine campaign
 without seeing its JSON. This document designs the brief's three tools: the visual editor, the
 balancing tools and the AI authoring assistant. The assistant's design covers text changes to a story
-and one new scene in full; what is left for the other kinds is in *Open questions*.
+and one new scene, with what its choices do to the campaign's variables, in full; what is left for the
+other kinds is in *Open questions*.
 
 ## Premises
 
@@ -51,7 +52,8 @@ Agreed on 2026-12-15 for the AI assistant:
 15. The assistant is a conversation about the campaign that can propose any change. It only
     proposes: the author sees the change and accepts it as one undoable edit, or discards it.
 16. Each message sends the model the selected scene, the scenes linked to it and the campaign's
-    title, with the conversation about that scene. Nothing else of the campaign is sent.
+    title, with the conversation about that scene. Nothing else of the campaign is sent, except the
+    variables the author picks for a new scene (added 2026-12-16, for S29).
 17. The first assistant release needs all three kinds.
 
 ## Approach
@@ -229,8 +231,13 @@ the new scene may lead on to: the selected scene, and each linked scene that is 
 scene or an ending. A branch is not a place, because the player never sees one. With no target chosen
 and no new scene allowed, the model can only answer in words.
 
+With a new scene allowed, the author can also pick up to four of the campaign's *variables* that its
+choices may change. None is picked to begin with, and the picks are dropped whenever the new scene is no
+longer allowed. A pick the document no longer declares is dropped too. The context then gives each one's name, its label if it has one, its type, the values of an
+enum and the bounds of a number. With none picked the model is told of no variables and can change none.
+
 **Assistant request.** The context, the earlier exchanges about the same scene, and the new message.
-It is at most 6,000 bytes. The title, the selected scene and the message always go in whole; exchanges
+It is at most 6,000 bytes. The title, the selected scene, the picked variables and the message always go in whole; exchanges
 are added from the newest back until one does not fit, then linked scenes in document order where they
 fit, each together with its entry among the places if it has one. An exchange or a linked scene is sent whole or not at all. The view names what was left out.
 
@@ -245,16 +252,28 @@ answer of up to 1,024 tokens. It is an estimate: text in some other scripts cost
 byte, and a server set to hold less can still overflow.
 
 **Proposal.** One per window at most: the new text for each target the model named, the new scene if
-there is one, which of these the author keeps (all, to begin with), the edit made from the kept ones,
-the revision it was made against, the old text, and the findings of the check on a copy.
+there is one, with its effects, which of these the author keeps (all, to begin with), the edit made from
+the kept ones, the revision it was made against, the old text, and the findings of the check on a copy.
 A later answer that proposes something replaces it; an answer with only words leaves it. It is
 *stale* while the current revision is not its own; that is derived.
 
 **New scene.** Part of a proposal: the label of a new choice at the end of the selected scene's list,
 the text of the choice scene it leads to, and that scene's own one to three choices, each with a label
 and one of the listed places. It always has a way on, because the engine's checks do not report a choice
-scene without one. It is kept or left out whole. It sets no variable and has no requirement or effect,
-and the view says so: a scene in which the player finds a coin gives them no coin.
+scene without one. It is kept or left out whole, except that each of its effects can be left out alone.
+
+**Effect.** What a choice does to one picked variable the moment the player picks that choice: add or
+subtract a whole number, or set a true/false or an enum variable to a value. The new choice in the
+selected scene and each of the new scene's own choices has at most three. The view shows each under its
+choice, because the same effect means something else on another one: a price on the choice that leads to
+the widow is paid before she names it. It also says when an effect comes twice: when the new choice and
+any way on both add, or both subtract, the same amount of the same variable. Only kept effects count, so
+leaving one of the two out takes the words away. Setting a variable twice changes nothing more.
+
+A new scene has no requirements, and the view says so beside each effect that subtracts. The engine does
+not refuse a choice that takes more than the player has: it stops at the variable's lowest value, or goes
+below zero where none is declared. In Hollow Moon a player with 5 gold pays 5 for a potion that costs 15. Only the author knows whether an amount is a price,
+which needs a requirement, or a wound, which does not.
 
 ## Module boundaries
 
@@ -410,30 +429,31 @@ new run, and it never replaces a campaign that is open.
 a model to have been chosen; until then the view explains that the author runs a model server
 themselves, asks for its address and lists the models it offers.
 1. The author leaves the scene's text as the only one the model may change, or chooses others, and
-   allows a new scene if they want one.
+   allows a new scene if they want one, with the variables its choices may change.
    `document` builds the request from the current document and that choice, within the size limit.
 2. `shell` passes it to `assistant`, which adds Studio's fixed instructions and the form the answer
    must take, and sends it to the author's model server. The form allows words, new text for the
-   listed targets and, only if the author allowed it, one new scene; and nothing else.
+   listed targets and, only if the author allowed it, one new scene, whose choices have effects only
+   if the author picked variables; and nothing else.
 3. The view shows that it is waiting, for how long, and a Cancel button. The first answer after the
    server starts can take minutes, while it loads the model.
-4. `assistant` reads the answer. One that is not in the form, names a target or a place that was not
-   listed, or adds a scene that was not allowed, is an error: nothing of it is proposed.
+4. `assistant` reads the answer. One that is not in the form, names a target, a place or a variable that
+   was not listed, or adds a scene that was not allowed, is an error: nothing of it is proposed.
 5. The view adds the exchange to the conversation, so the author's next message about this scene can
    refer to it. If the answer holds new text that differs from the old, or a new scene, `document`
    makes one edit from it and applies it to a copy, and `engine-host` checks the copy. The view shows
    the scene it is for, each target with its old and new text, the new scene with where each of its
-   choices leads, and any error the change would add. An earlier proposal stays
+   choices leads and what it changes, and any error the change would add. An earlier proposal stays
    on screen until then, and stays if the message fails, is cancelled or is answered in words alone.
-6. The author can leave out any of the new texts or the new scene, and take it back in. Each time, the
-   edit is made again from what is kept and a new copy is checked.
+6. The author can leave out any of the new texts, the new scene or one of its effects, and take it back
+   in. Each time, the edit is made again from what is kept and a new copy is checked.
 
 **Accepting a proposal.** This is allowed only while the proposal is not stale, at least one text or
 the new scene is kept, the check of exactly what is kept has finished, and it adds no error the campaign
 did not have already. `document` applies it as one edit; it is checked like any other, and undo reverses
 all of it. What was left out is dropped with the proposal. Discard drops all of it and leaves the
 conversation. The selected scene stays selected, and the author changes an accepted new scene as any
-other: its choices, where they go, and what they set.
+other: its choices, where they go, what they require and what they change.
 
 **Creating a campaign.** "New story-graph campaign" makes a minimal document that passes every
 check: one start node, one ending, a catalog entry and their strings. The author fills it in
@@ -507,8 +527,8 @@ campaign of each kind for the "open, edit, save, play" criterion.
 | Assistant | No server answers at the address | Connection error | Nothing is sent again | That no model server is running there, and the address | Message kept in the box |
 | Assistant | The address is not this machine's, or the model is one its server runs in a cloud | Check before sending | Nothing is sent | Which of the two, and why Studio refuses it | Settings as they were |
 | Assistant | The server does not have the model | The server's reply | Nothing | The model's name, and the models it does have | Message kept |
-| Assistant | The selected scene and the message alone are over the size limit | Building the request | Nothing is sent | That the scene is too long for the assistant | Message kept |
-| Assistant | The answer is cut short, not in the form, names an unlisted target or place, or adds a scene not allowed | Reading the answer | The answer is dropped | That the model's answer could not be used, with a way to ask again | Message kept; no proposal |
+| Assistant | The selected scene, the picked variables and the message alone are over the size limit | Building the request | Nothing is sent | That the scene is too long for the assistant or, with variables picked, that these together are, and to pick fewer | Message kept |
+| Assistant | The answer is cut short, not in the form, names an unlisted target, place or variable, or adds a scene not allowed | Reading the answer | The answer is dropped | That the model's answer could not be used, with a way to ask again | Message kept; no proposal |
 | Assistant | The server sends nothing for five minutes | Timer | The request is closed | That the model stopped answering | Message kept |
 | Assistant | The server reports any other error | Its reply | Nothing | The server's message | Message kept |
 | Assistant | The proposal would add an error | Check on the copy | Accept is not offered | The finding, beside the proposal | Document unchanged |
@@ -673,17 +693,31 @@ author asking, except the single automatic restart of `engine-host`.
     - Rejected: letting a new scene lead to a branch. Offered branches, the model sent choices to ones
       such as `heal-cap`, which limits healing and means nothing to the player.
     - Rejected: letting the model set variables or requirements. It is not told which exist, and a wrong
-      one can pass the checks.
+      one can pass the checks. (Alternative 25 changes this for variables.)
+25. **What a drafted scene may change** (2026-12-16, after S28). Chosen: effects on up to four variables
+    the author picks for the message, each shown under its choice and kept or left out alone.
+    - Rejected: sending every variable. Hollow Moon has 73, which take 5,254 of the request's 6,000 bytes.
+    - Rejected: Studio picking those the selected scene already uses. `start` sets 72 of the 73, and a variable
+      that is offered gets used: asked for a scene with no word of gold or health, with both offered, the model
+      changed one in four of five answers.
+    - Rejected: requirements from the model as well. Asked for something with a price, it added the check
+      that the player can pay in three of seven answers.
+    - Rejected: Studio adding that check to every effect that subtracts. A trap that takes 12 health would
+      then be closed to the players it should kill.
+    - Rejected: effects only on the choice that leads to the new scene. A scene that asks "will you buy it?"
+      needs its price on the answer.
+    - Rejected: setting a whole number to a value. It throws away what the player had, and adding and
+      subtracting cover what was asked for in every trial.
 
 ## Open questions
 
 The playtest pane's parameter forms for the world's other actions (build, hire, set a price and
 the rest) are not designed here. The "Advance 1 tick" control is all S11 needs.
 
-**The assistant beyond one new scene.** Premises 15 and 17 also need it to propose a choice between
-scenes that exist, a new ending, where a choice goes, and changes to simulations and worlds. This design
-does not yet say what is selected in a simulation or a world, which rows count as neighbours, or what
-the targets are. That waits until S28 has been tried. The seams do not change: `document` decides what
+**The assistant beyond one new scene.** Premises 15 and 17 also need it to propose a requirement on a
+choice, a choice between scenes that exist, a new ending, where a choice goes, and changes to simulations
+and worlds. This design does not yet say what is selected in a simulation or a world, which rows count as
+neighbours, or what the targets are. That waits until S29 has been tried. The seams do not change: `document` decides what
 is sent and builds the edit.
 
 **What "on this machine" can prove.** Studio can refuse an address that is not this machine's own
@@ -716,6 +750,14 @@ scene shorter." shortened it in five of five, in 9 to 19 seconds. Asked "What co
 "Make this more tense." through the same form, it added a scene in seven of ten, some with the choices
 written out again in the text. In 22 of Hollow Moon's 37 choice scenes the selected scene is the only
 place, because travel there goes through branches: a new scene then always leads back.
+
+After S28 the same model was asked for seven new scenes that each change something, such as "Let the
+player buy a potion from the blacksmith's widow for 15 gold, in a scene of its own.", with one or two
+variables picked. All seven named the right variables and amounts, in 21 to 44 seconds, and a
+second message ("Make it 20 gold instead.", "Make the new scene shorter.") kept or changed the effects
+as asked in seven of seven. Two of the seven gave an effect twice, on the way in and on the way on; with
+one sentence added to the instructions, one of seven did. With eight variables offered instead of two,
+two of three first answers changed one that nobody asked for, such as a level gained from a healer.
 
 Nothing else is open. The four left open when this design merged were answered on 2026-12-12 and are recorded in
 [the decision log](90-decisions.md): the platforms and signing (*Distribution*), included

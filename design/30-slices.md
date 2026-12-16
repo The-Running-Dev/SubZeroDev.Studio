@@ -655,3 +655,64 @@ Acceptance:
 Out of scope: more than one new scene in an answer, a new choice to a scene that already exists, new endings, changing
 where a choice goes, removing scenes or choices, variables, requirements and effects, leaving out a single choice of the
 new scene before accepting it, editing a suggestion before accepting it, simulations and worlds.
+
+## S29 — Let a drafted scene change variables
+Status: todo
+Delivers: An author asks for a scene that matters to the game ("let the player buy a potion for 15 gold"), says which
+          of the campaign's variables it may change, and gets a drafted scene whose choices really take the gold and
+          give the potion.
+Touches: `document` (`assistantVariables`, `assistantRequest`, `proposalOf`), `assistant` (`ask`), `ui` (the assistant
+         view)
+Depends on: S28
+Acceptance:
+  - S29.1 With Hollow Moon's `town` selected and "Add one new scene" on, the view offers the campaign's 73 variables, each
+    by its name and by its label if it has one, and none is picked. Four can be picked; with four picked a fifth cannot be
+    until one is removed. The picks stay for the next message about `town`. They are gone after the option is turned off
+    and on, after another scene is selected and then `town` again, and after a proposal with a new scene kept is accepted.
+    A picked variable whose declaration is then removed is no longer picked.
+    With the option off, or in a campaign that declares no variables, nothing is offered.
+  - S29.2 The message is "Let the player buy a potion from the blacksmith's widow for 15 gold, in a scene of its own.",
+    with the option on and only the scene's text chosen. With no variable picked, the body the fake server receives is the
+    one S28 sent. With `item_potion` and `gold` picked, its campaign data has `variables` with exactly those two, in the
+    campaign's order, each with its name, its label ("Red draught", "Gold"), type `int` and `min` 0, the request is at
+    most 6,000 bytes, and the format allows at most three effects on the new choice and on each way on, each adding or
+    subtracting a whole number of at least 1 for one of those two. With `weapon` picked the format allows only setting it
+    to one of its six values, and with `cleared_road` only to true or false.
+  - S29.3 For each of Hollow Moon's 37 choice scenes, with every target chosen, the option on, the four variables with the
+    largest entries picked (`pending_encounter`, `location`, `weapon`, `armor`) and one earlier exchange whose answer adds
+    a scene of 600 bytes of text with three choices and, on each of the four choices, three effects that each subtract
+    100 from `item_potion`, the request holds that exchange and all four variables and is at most 6,000 bytes. In a
+    campaign where the picked variables do not fit beside the scene and the message, nothing is sent, and the view says
+    to pick fewer.
+  - S29.4 An answer about `town` adds a scene whose new choice subtracts 15 from `gold` and adds 1 to `item_potion`, with one
+    way on to `town` that changes nothing. The view shows both effects under the new choice, by label and amount, says that
+    a player with less than 15 gold can still pick it, and no longer says that the new scene sets no variables. When the
+    way on also adds 1 to `item_potion`, the view says that this comes twice; it does not when the way on adds 2, when one
+    of the two is left out, or when both set `weapon` to `cleaver`. The document, revision, unsaved mark, undo
+    history and campaign file are unchanged.
+  - S29.5 Accept makes one undo step. The new choice's `effects` are exactly
+    `[{"op":"decrement","var":"gold","by":15},{"op":"increment","var":"item_potion","by":1}]` and the way on has no `effects`
+    field. The engine's checks report no error. In a playtest, picking the new choice lowers gold by 15 and raises the red
+    draughts by 1. Undo gives back the document as it was. An answer that sets `weapon` to `cleaver` gives
+    `{"op":"set","var":"weapon","value":"cleaver"}`.
+  - S29.6 All effects are kept to begin with. With the potion left out, Accept makes the scene with the gold effect only,
+    after a check of exactly that. With every effect left out, the view says that the new scene sets no variables. With the
+    new scene left out, none of its effects is made; taken back in, the effects kept before are kept again.
+  - S29.7 Each of these answers proposes nothing and says it could not be used: an effect when no variable was picked, an
+    effect on a variable not picked, four effects on one choice, `add` on `weapon`, `set` on `gold`, `add` with the value 0,
+    -5, 2.5, 1e21 or `"15"`, `weapon` set to a value it does not have, and `cleared_road` set to `"true"`.
+  - S29.8 After the first answer of S29.4, "Make it 20 gold instead." with the same variables still picked sends the whole earlier answer,
+    effects included, before the new message, and the new answer replaces the proposal. The conversation shows the effects
+    of the scene in the earlier answer. With no variable picked any more, the earlier answer is still sent whole.
+  - S29.9 By hand, a real local model is asked, with the option on, the scene's text chosen and the named variables picked:
+    `start` (`gold`) "Let the player search the old well and find 10 gold."; `town` (`gold`, `item_potion`) the message of
+    S29.2; `cross` (`gold`, `hp`) "Let the player pay 20 gold to a healer who restores 30 health."; `forest` (`hp`) "Let the
+    player follow a trail of blood and get hurt by a trap, losing 12 health."; and `camp` (`weapon`, `item_cleaver`) "Let
+    the player find the headsman's blade in a tent and wield it." `start` and `cross` are followed by "Make it 20 gold
+    instead." and "Make it cost 25 gold instead.", the rest by "Make the new scene shorter." The decision log records the
+    model, the times, how many answers name the right variables and amounts, how many give an effect twice or
+    one nobody asked for, how many second answers keep or change the effects as asked, and how many of the new scenes the
+    author would keep.
+Out of scope: requirements on a choice, warnings other than the two in S29.4, setting a whole number to a value,
+copying one variable to another, declaring a new variable, effects on a choice or a branch that already exists, changing
+an effect's amount before accepting it, choosing variables for the author, and everything S28 leaves out.

@@ -77,17 +77,19 @@ Each one names the module that keeps it, and each can be checked by an assertion
 31. **Accepting a proposal is one edit on its own base.** A proposal is applied only through
     `applyEdit`, only while the current revision equals its `baseRevision`, and only after a check of
     the copy gave no error finding that the current findings lack. The edit applied is the one whose
-    copy was checked: the texts and the new scene the author keeps, and nothing else. — `ui`
+    copy was checked: the texts, the new scene and its effects that the author keeps, and nothing
+    else. — `ui`
 32. **Only the selection and its neighbours are sent.** Every string of the campaign in an
-    `AssistantRequest`'s `context` is the campaign's title, or belongs to the selected scene or to a
-    scene one edge from it. Its `turns` are all about the selected scene. — `document`
+    `AssistantRequest`'s `context` is the campaign's title, belongs to the selected scene or to a
+    scene one edge from it, or belongs to the declaration of a variable the author picked for it. Its
+    `turns` are all about the selected scene. — `document`
 33. **Requests are bounded.** An `AssistantRequest` is at most `MAX_REQUEST_BYTES` as UTF-8 JSON.
     `document` builds none larger and `assistant` sends none larger. — `document`, `assistant`
 34. **The model server is on this machine.** `assistant` opens a connection only to an `http` address
     whose host is `127.0.0.1`, `localhost` or `[::1]`, follows no redirect, and asks for no model whose
     tag is `cloud` or ends in `-cloud`. — `assistant`
 35. **The model names targets, not paths.** A proposal changes only the text of targets listed in the
-    request it answers, and adds only what invariant 37 allows. A request lists only targets the author
+    request it answers, and adds only what invariants 37 and 38 allow. A request lists only targets the author
     chose. An answer that names any
     other target, or one target twice, proposes nothing. — `assistant`, `document`, `ui`
 36. **Conversations are not kept.** No message, answer or proposal is written to disk or to a log.
@@ -96,6 +98,10 @@ Each one names the module that keeps it, and each can be checked by an assertion
     request lists `places`, and then at most one, with one to three choices that each go to a listed
     place, and no text or label empty or blank. Any other answer that adds one proposes nothing. Studio
     allocates every id and key. — `assistant`, `document`, `ui`
+38. **A new scene changes only picked variables, as their type allows.** Every effect in an answer names a
+    variable its request lists. It adds or subtracts a safe integer of at least 1 for an `int`, and sets
+    `true` or `false` for a `bool` or one of the declared values for an `enum`. A choice has at most three.
+    An answer with any effect that breaks this proposes nothing. — `assistant`, `document`
 
 ## Public surface
 
@@ -260,11 +266,20 @@ The assistant's request and the edit its answer becomes:
 ```ts
 // Exported from `src/document/assistant.ts`, not the contract, which holds types only.
 const MAX_REQUEST_BYTES = 6000;
+const MAX_VARIABLES = 4;                 // the most variables one request lists
 
 interface AssistantScene {
   readonly id: string;
   readonly text: string;
   readonly choices: readonly { readonly id: string; readonly label: string; readonly goto: string }[];
+}
+interface AssistantVariable {
+  readonly name: string;
+  readonly label?: string;               // absent when the variable has none
+  readonly type: "bool" | "int" | "enum";
+  readonly values?: readonly string[];   // of an `enum`
+  readonly min?: number;                 // of an `int`, where declared
+  readonly max?: number;
 }
 interface AssistantContext {
   readonly campaignTitle: string;        // `catalog.title`
@@ -272,11 +287,22 @@ interface AssistantContext {
   readonly targets: readonly string[];   // the chosen ones of `assistantTargets`, in its order
   readonly neighbours: readonly AssistantScene[];
   readonly places?: readonly string[];   // scene ids; absent unless the author allows a new scene
+  readonly variables?: readonly AssistantVariable[]; // 1 to 4; absent without `places` or with none picked
+}
+interface AssistantEffect {
+  readonly variable: string;             // a name from `variables`
+  readonly change: "add" | "subtract" | "set";
+  readonly value: number | boolean | string;
 }
 interface AssistantNewScene {
   readonly label: string;                // of the new choice in the selected scene
+  readonly effects?: readonly AssistantEffect[]; // of that choice, at most 3; absent when it has none
   readonly text: string;                 // of the new scene
-  readonly next: readonly { readonly label: string; readonly goto: string }[]; // 1 to 3; `goto` from `places`
+  readonly next: readonly {              // 1 to 3
+    readonly label: string;
+    readonly effects?: readonly AssistantEffect[]; // as above
+    readonly goto: string;               // from `places`
+  }[];
 }
 interface AssistantReply {
   readonly reply: string;
@@ -300,6 +326,7 @@ interface BuiltRequest {
 
 function assistantTargets(document: PortableCampaign, sceneId: string): readonly string[];
 function canAddScene(document: PortableCampaign, sceneId: string): boolean;
+function assistantVariables(document: PortableCampaign): readonly AssistantVariable[];
 function assistantRequest(
   document: PortableCampaign,
   sceneId: string,
@@ -307,6 +334,7 @@ function assistantRequest(
   turns: readonly AssistantTurn[],
   message: string,
   newScene?: boolean,                    // false when left out
+  variables?: readonly string[],         // the names picked; none when left out
 ): Result<BuiltRequest, { readonly kind: "too-large" }>;
 
 interface ProposedText { readonly target: string; readonly at: string; readonly before: string; readonly after: string }
@@ -336,8 +364,13 @@ function proposalOf(
   then the id of each neighbour in the request whose node is a `choice` or an `ending`, in document order.
   Such a neighbour and its id are fitted together: both go in or neither does. Otherwise there is no
   `places` field, and the request is the one built without `newScene`.
-- `assistantRequest` always includes the title, the selected scene, its targets and the message, and
-  returns `too-large` when those alone pass `MAX_REQUEST_BYTES`. It then adds the turns whose
+- `assistantVariables` gives each variable the document declares, in document order. An `enum` without
+  values, and a declaration of any other type, is left out.
+- When the request has `places`, it lists as `variables` the entries of `assistantVariables` whose names
+  are in the `variables` argument, in that order: the first `MAX_VARIABLES` of them. Any other name is
+  ignored. With none left, or without `places`, there is no `variables` field.
+- `assistantRequest` always includes the title, the selected scene, its targets, the listed variables and
+  the message, and returns `too-large` when those alone pass `MAX_REQUEST_BYTES`. It then adds the turns whose
   `sceneId` is the selected scene, newest first, until one does not fit, so the turns sent are always
   the latest ones with none missing between them. Then it adds neighbours in document order, each if it
   fits.
@@ -348,9 +381,13 @@ function proposalOf(
   `null` when no change is left and there is no addition. Its edit is the `setText` edits joined into
   one, then for an addition those that add the scene (`newSceneId`), its text, its choices in order and
   their labels, and the choice to it at the end of the selected scene's list. Each is made against the
-  document as the ones before it leave it. It is labelled `Apply the assistant's changes to <scene id>`.
-- It returns `null` when the addition breaks invariant 37, the selected scene is not a `choice` node, or
-  a `goto` names no scene of the document.
+  document as the ones before it leave it. A choice with effects gets an engine `effects` list in the same
+  order: `{ op: "increment", var, by }` for `add`, `{ op: "decrement", var, by }` for `subtract` and
+  `{ op: "set", var, value }` for `set`. One without gets no such field. To leave an effect out, the caller
+  passes the addition without it. The edit is labelled `Apply the assistant's changes to <scene id>`.
+- It returns `null` when the addition breaks invariant 37, the selected scene is not a `choice` node,
+  a `goto` names no scene of the document, or an effect breaks invariant 38 for the variables the document
+  declares.
 
 ### Shared result and finding types
 
@@ -571,8 +608,15 @@ function ask(settings: AssistantSettings, request: AssistantRequest, signal: Abo
   instructions say what it is for. When it has none, the instructions and the format are those without it.
   `ask` checks the finished answer against the same rules itself, because not every server enforces the
   format. An answer that leaves `additions` out, or gives an empty list, adds nothing.
-- The `turns` are sent as they are, so an earlier answer that added a scene is sent with it whether or
-  not this request has `places`.
+- When the request has `variables`, the format also requires `effects`, a list of at most three, on the
+  addition and on each of its choices, with one form for each listed variable. The format does not hold
+  an amount to the variable's `min` and `max`. The instructions then say what effects are for, that each
+  belongs on the choice whose words make it happen, and to give each effect once, never again on a later
+  choice. When the request has none, the instructions and the format are those without them. An answer
+  that leaves `effects` out, or gives an empty list, changes nothing, whether or not the request has
+  `variables`; either way the reply has no `effects` field there.
+- The `turns` are sent as they are, so an earlier answer that added a scene is sent with it and its
+  effects whether or not this request has `places` or the same `variables`.
 - `ask` sends the campaign's text as data under fixed instructions. Text in a campaign that reads
   like an instruction can at most change the words of an answer (invariant 35).
 - Aborting the signal closes the connection and gives `cancelled`. Five minutes with nothing
@@ -831,11 +875,11 @@ type AssistantError =
 | `not-local` | The address or the model is one invariant 34 refuses | No | Say which, and open the assistant's settings |
 | `unreachable` | The connection is refused, or breaks before the answer ends | Yes, by the author | Say that no server answers at the address |
 | `no-model` | No model is chosen, or the server answers 404 for it | No | Open the settings with the models listed |
-| `too-large` | The request is over `MAX_REQUEST_BYTES` | No | Say that the scene is too long for the assistant |
+| `too-large` | The request is over `MAX_REQUEST_BYTES` | No | Say that the scene is too long for the assistant or, with variables picked, that these together are, and to pick fewer |
 | `busy` | The window already has a question open | Yes, after it ends | Offer to cancel it |
 | `cancelled` | The author cancelled, or the window moved on | Yes | Put the message back in the box |
 | `timeout` | Five minutes passed with nothing received | Yes, by the author | Say that the model stopped answering |
-| `bad-answer` | The answer hit the token limit (`cut-short`), is not the required JSON or adds a scene in a form invariant 37 refuses (`not-in-form`), names a target or place the request does not list, names a target twice, or adds a scene when the request lists no places (`unknown-target`) | Yes, by the author | Say that the answer could not be used; offer to ask again |
+| `bad-answer` | The answer hit the token limit (`cut-short`), is not the required JSON or adds a scene in a form invariant 37 or an effect in a form invariant 38 refuses (`not-in-form`), names a target, place or variable the request does not list, names a target twice, or adds a scene when the request lists no places (`unknown-target`) | Yes, by the author | Say that the answer could not be used; offer to ask again |
 | `server` | The server answers any other error status, a redirect included | As the author judges | Show its message |
 
 ### `bridge` — `StudioError`
@@ -870,8 +914,9 @@ The design does not yet determine these signatures:
    column types, enums and references come from the vendored schema. The shape of the
    descriptor that the form generator reads is decided in `/plan`.
 3. **The AI assistant beyond a story scene and one new scene.** The surface above covers text changes to
-   one story scene and one new scene from it. What a request and an answer hold for other changes to a
-   story's shape, for simulations and for worlds is designed after S28 has been tried, and may extend
+   one story scene and one new scene from it with its effects. What a request and an answer hold for
+   requirements, for other changes to a story's shape, for simulations and for worlds is designed after
+   S29 has been tried, and may extend
    `AssistantContext`, `AssistantReply` and `proposalOf`.
 4. **Kind adapters.** How each adapter derives parameter values from a kind's projection, the
    metric ids, and which view field each reads are pinned by test for each kind against engine 0.19.2
