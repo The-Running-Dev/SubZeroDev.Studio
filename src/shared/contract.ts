@@ -355,13 +355,36 @@ export interface AssistantContext {
   readonly neighbours: readonly AssistantScene[];
   /** The scenes a new scene's choices may lead to. Absent unless the author allowed a new scene (invariant 37). */
   readonly places?: readonly string[];
+  /** The variables the author picked for a new scene's choices to change: one to four. Absent without `places` or with none picked (invariant 38). */
+  readonly variables?: readonly AssistantVariable[];
+}
+
+/** A variable of the campaign as the model sees it: its name, its label if it has one, its type, and what bounds it. */
+export interface AssistantVariable {
+  readonly name: string;
+  readonly label?: string;
+  readonly type: "bool" | "int" | "enum";
+  /** An `enum`'s declared values. */
+  readonly values?: readonly string[];
+  /** An `int`'s bounds, where declared. */
+  readonly min?: number;
+  readonly max?: number;
+}
+
+/** One change a drafted choice makes: add to or subtract from an `int`, or set a `bool` or an `enum`. */
+export interface AssistantEffect {
+  readonly variable: string;
+  readonly change: "add" | "subtract" | "set";
+  readonly value: number | boolean | string;
 }
 
 /** A scene the assistant drafts: the label of the choice that leads to it, its text, and one to three choices on. */
 export interface AssistantNewScene {
   readonly label: string;
+  /** What choosing the new choice does to variables: at most three. Absent or empty changes nothing. */
+  readonly effects?: readonly AssistantEffect[];
   readonly text: string;
-  readonly next: readonly { readonly label: string; readonly goto: string }[];
+  readonly next: readonly { readonly label: string; readonly effects?: readonly AssistantEffect[]; readonly goto: string }[];
 }
 
 export interface AssistantReply {

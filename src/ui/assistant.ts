@@ -2,8 +2,8 @@
 // what it proposes is shown beside what the scene says now. Nothing is applied until the author accepts,
 // and then it is one edit (invariants 30 and 34). Asking, cancelling, failing and discarding change nothing.
 import { applyOperations } from "../document/patch.js";
-import { assistantRequest, assistantTargets, assistantTexts, canAddScene, proposalOf, type Proposal, type ProposedScene } from "../document/assistant.js";
-import type { AssistantNewScene, AssistantReply, AssistantSettings, AssistantTurn, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
+import { assistantRequest, assistantTargets, assistantTexts, assistantVariables, canAddScene, MAX_VARIABLES, proposalOf, type Proposal, type ProposedScene } from "../document/assistant.js";
+import type { AssistantEffect, AssistantNewScene, AssistantVariable, AssistantReply, AssistantSettings, AssistantTurn, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
 
 /**
  * The errors `after` has that `before` does not: a finding is the same one if it has the same stage, code and place.
@@ -28,15 +28,80 @@ export function whyNotAccepted(asked: Revision, now: Revision | null, copy: "non
   return null;
 }
 
-/** What the view says of a scene the assistant drafted, a line each: the choice to it, its text, where each of its choices goes, and that it holds nothing more. */
-export function newSceneLines(scene: AssistantNewScene, id?: string): string[] {
+/** The closing line of a scene that changes no variable. */
+export const NO_VARIABLES_LINE = "The new scene holds only text and choices. It sets no variables.";
+
+/** Names an effect of a drafted choice: the new choice (`"new"`) or the n-th choice of the new scene, and its place in that choice's list. */
+export function effectKey(choice: "new" | number, index: number): string {
+  return `${choice}.${index}`;
+}
+
+/** An effect by the variable's label (its name when it has none) and amount. */
+export function effectText(effect: AssistantEffect, variables: readonly AssistantVariable[]): string {
+  const found = variables.find((variable) => variable.name === effect.variable);
+  const name = found?.label ?? effect.variable;
+  if (effect.change === "add") return `Add ${String(effect.value)} to ${name}`;
+  if (effect.change === "subtract") return `Subtract ${String(effect.value)} from ${name}`;
+  return `Set ${name} to ${String(effect.value)}`;
+}
+
+/** The scene without the effects the author left out (their keys are `effectKey`s). */
+export function withoutLeft(scene: AssistantNewScene, left: ReadonlySet<string>): AssistantNewScene {
+  const kept = (effects: readonly AssistantEffect[] | undefined, choice: "new" | number): { effects: readonly AssistantEffect[] } | Record<string, never> => {
+    const rest = (effects ?? []).filter((_, index) => !left.has(effectKey(choice, index)));
+    return rest.length === 0 ? {} : { effects: rest };
+  };
+  return { label: scene.label, ...kept(scene.effects, "new"), text: scene.text, next: scene.next.map((next, index) => ({ label: next.label, ...kept(next.effects, index), goto: next.goto })) };
+}
+
+/** One line of what the view says of a drafted scene; an effect line has its key, and whether it is left out. */
+export interface ScenePart {
+  readonly text: string;
+  readonly effect?: string;
+  readonly left?: boolean;
+}
+
+/**
+ * What the view says of a scene the assistant drafted, a line each: the choice to it with its effects, its text, each choice
+ * with where it goes and its effects, a note beside each subtraction (a player with less can still choose it), a note for an
+ * effect that comes more than once (counted over the effects kept), and, when none is kept, that it sets no variables.
+ */
+export function newSceneParts(scene: AssistantNewScene, id?: string, variables: readonly AssistantVariable[] = [], left: ReadonlySet<string> = new Set()): ScenePart[] {
   const named = id === undefined ? "the new scene" : `the new scene ${id}`;
-  return [
-    `New choice: ${scene.label} (goes to ${named})`,
-    `Text: ${scene.text}`,
-    ...scene.next.map((next) => `Choice: ${next.label} (goes to ${next.goto})`),
-    "The new scene holds only text and choices. It sets no variables.",
-  ];
+  const effectParts = (effects: readonly AssistantEffect[] | undefined, choice: "new" | number): ScenePart[] =>
+    (effects ?? []).map((effect, index) => {
+      const key = effectKey(choice, index);
+      const out = left.has(key);
+      const name = variables.find((variable) => variable.name === effect.variable)?.label ?? effect.variable;
+      const note = effect.change === "subtract" && !out ? `. A player with less than ${String(effect.value)} ${name} can still choose this.` : "";
+      return { text: `Effect: ${effectText(effect, variables)}${note}`, effect: key, left: out };
+    });
+  const parts: ScenePart[] = [{ text: `New choice: ${scene.label} (goes to ${named})` }, ...effectParts(scene.effects, "new"), { text: `Text: ${scene.text}` }];
+  scene.next.forEach((next, index) => parts.push({ text: `Choice: ${next.label} (goes to ${next.goto})` }, ...effectParts(next.effects, index)));
+  const kept = withoutLeft(scene, left);
+  const seen = new Map<string, { effect: AssistantEffect; where: string[] }>();
+  const note = (effects: readonly AssistantEffect[] | undefined, where: string): void => {
+    for (const effect of effects ?? []) {
+      if (effect.change === "set") continue;
+      const key = `${effect.variable}|${effect.change}|${String(effect.value)}`;
+      const entry = seen.get(key) ?? { effect, where: [] };
+      entry.where.push(where);
+      seen.set(key, entry);
+    }
+  };
+  note(kept.effects, "the new choice");
+  kept.next.forEach((next) => note(next.effects, `the choice "${next.label}"`));
+  for (const { effect, where } of seen.values()) {
+    if (where.length > 1) parts.push({ text: `This comes ${where.length === 2 ? "twice" : `${where.length} times`}: ${effectText(effect, variables)} (on ${[...new Set(where)].join(" and ")}).` });
+  }
+  const sets = (kept.effects?.length ?? 0) + kept.next.reduce((sum, next) => sum + (next.effects?.length ?? 0), 0);
+  if (sets === 0) parts.push({ text: NO_VARIABLES_LINE });
+  return parts;
+}
+
+/** The same, as plain lines. */
+export function newSceneLines(scene: AssistantNewScene, id?: string, variables: readonly AssistantVariable[] = [], left: ReadonlySet<string> = new Set()): string[] {
+  return newSceneParts(scene, id, variables, left).map((part) => part.text);
 }
 
 /** The texts chosen when a scene is first selected: its own text, if the assistant may change it. */
@@ -99,6 +164,8 @@ interface Shown {
   readonly added: ProposedScene | null;
   /** Whether the new scene is kept. */
   keptScene: boolean;
+  /** The effects of the new scene the author left out, by `effectKey`. */
+  readonly left: Set<string>;
   /** The edit of the kept texts and scene, whose copy is checked; null when none is kept. */
   proposal: Proposal | null;
   /** Counts the choices of kept texts, so a check finishing for an earlier one is ignored. */
@@ -135,6 +202,8 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const message = element<HTMLTextAreaElement>("assistant-message");
   const newScene = element<HTMLInputElement>("assistant-new-scene");
   const newSceneLabel = element<HTMLLabelElement>("assistant-new-scene-label");
+  const variableBox = element<HTMLFieldSetElement>("assistant-variables");
+  const variableList = element<HTMLDivElement>("assistant-variable-list");
   const send = element<HTMLButtonElement>("assistant-send");
   const cancel = element<HTMLButtonElement>("assistant-cancel");
   const elapsed = element<HTMLSpanElement>("assistant-elapsed");
@@ -166,6 +235,9 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   let chosen = new Set<string>();
   /** Whether the next question allows one new scene: off to begin with, and off again for another scene (S28.1). */
   let allowNew = false;
+  /** The variables picked for the next question's new scene: kept while this scene stays selected and the option stays on (S29.1). */
+  let picked = new Set<string>();
+  let variablesDrawn = "";
   /** Counts resets, so an answer for a campaign that has gone is dropped. */
   let generation = 0;
   let listing = 0;
@@ -181,6 +253,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const askable = (): boolean => campaign !== null && selected !== null && settings?.model !== undefined && settings.model !== null && waiting === null;
   const render = (): void => {
     renderTargets();
+    renderVariables();
     const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
     const canAdd = here && campaign !== null && selected !== null && canAddScene(campaign.document, selected);
     newSceneLabel.hidden = !canAdd;
@@ -217,18 +290,53 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
         item.append(asked, answered);
         for (const added of turn.answer.additions ?? []) {
           const scene = document.createElement("p");
-          scene.textContent = `Assistant added a scene: ${newSceneLines(added).slice(0, -1).join(" · ")}`;
+          scene.textContent = `Assistant added a scene: ${newSceneLines(added, undefined, campaign === null ? [] : assistantVariables(campaign.document)).filter((line) => line !== NO_VARIABLES_LINE).join(" · ")}`;
           item.append(scene);
         }
         return item;
       }),
     );
   };
+  const renderVariables = (): void => {
+    const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
+    const available = here && allowNew && campaign !== null && selected !== null && canAddScene(campaign.document, selected) ? assistantVariables(campaign.document) : [];
+    variableBox.hidden = available.length === 0;
+    picked = new Set([...picked].filter((name) => available.some((variable) => variable.name === name)));
+    const drawn = JSON.stringify([selected, available.map((variable) => [variable.name, variable.label ?? null])]);
+    if (drawn !== variablesDrawn) {
+      variablesDrawn = drawn;
+      variableList.replaceChildren(
+        ...available.map((variable) => {
+          const label = document.createElement("label");
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.dataset["variable"] = variable.name;
+          box.addEventListener("change", () => {
+            if (box.checked) picked.add(variable.name);
+            else picked.delete(variable.name);
+            syncVariables();
+          });
+          label.append(box, variable.label === undefined ? ` ${variable.name}` : ` ${variable.name} (${variable.label})`);
+          return label;
+        }),
+      );
+    }
+    syncVariables();
+  };
+  /** Ticks the picked variables and withholds the rest once four are picked. */
+  const syncVariables = (): void => {
+    for (const box of Array.from(variableList.querySelectorAll<HTMLInputElement>("input"))) {
+      const name = box.dataset["variable"] ?? "";
+      box.checked = picked.has(name);
+      box.disabled = !box.checked && picked.size >= MAX_VARIABLES;
+    }
+  };
   const renderTargets = (): void => {
     const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
     if (!here || campaign === null || selected === null) {
       chosenFor = null;
       allowNew = false;
+      picked = new Set();
       chosen = new Set();
       targetsDrawn = "";
       targetList.replaceChildren();
@@ -239,6 +347,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     if (chosenFor !== selected) {
       chosenFor = selected;
       allowNew = false;
+      picked = new Set();
       chosen = new Set(defaultChosen(names));
     }
     chosen = new Set([...chosen].filter((name) => names.includes(name)));
@@ -353,7 +462,8 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const keep = (current: Shown): void => {
     current.run += 1;
     const kept = current.answer.changes.filter((change) => current.kept.has(change.target));
-    const scene = current.keptScene ? current.answer.additions?.[0] : undefined;
+    const whole = current.keptScene ? current.answer.additions?.[0] : undefined;
+    const scene = whole === undefined ? undefined : withoutLeft(whole, current.left);
     current.proposal = current.kept.size === 0 && scene === undefined ? null : proposalOf(current.asked.document, current.asked.sceneId, kept, scene);
     current.copy = current.proposal === null ? "none" : "checking";
     render();
@@ -368,9 +478,9 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       return;
     }
     // An earlier proposal stays on screen until a new one replaces it (S27.5).
-    const built = assistantRequest(campaign.document, selected, [...chosen], turns, text, allowNew);
+    const built = assistantRequest(campaign.document, selected, [...chosen], turns, text, allowNew, [...picked]);
     if (!built.ok) {
-      say(describeError({ kind: "assistant", error: built.error }));
+      say(picked.size > 0 && allowNew ? "The scene and the variables you picked are too large to send together. Pick fewer variables, or shorten the message." : describeError({ kind: "assistant", error: built.error }));
       render();
       return;
     }
@@ -420,7 +530,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     reply.textContent = answer.reply;
     proposalFor.textContent = `Proposal for ${asked.sceneId}.`;
     say("The model proposes this change. Nothing has been applied. Untick a text to leave it out.");
-    const current: Shown = { asked, answer, proposed: proposal.texts.map((text) => text.target), kept: new Set(proposal.texts.map((text) => text.target)), added: proposal.added, keptScene: proposal.added !== null, proposal, original: null, run: 0, copy: "checking" };
+    const current: Shown = { asked, answer, proposed: proposal.texts.map((text) => text.target), kept: new Set(proposal.texts.map((text) => text.target)), added: proposal.added, keptScene: proposal.added !== null, left: new Set(), proposal, original: null, run: 0, copy: "checking" };
     shown = current;
     changes.replaceChildren(
       row(["Keep", "Text", "Now", "Proposed"], "th"),
@@ -440,15 +550,44 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
         line.firstElementChild?.appendChild(box);
         return line;
       }),
-      ...(proposal.added === null ? [] : [sceneRow(proposal.added, current)]),
+      ...(proposal.added === null ? [] : [sceneRow(proposal.added, current, assistantVariables(asked.document))]),
     );
     render();
     void check(current, current.run);
   };
 
-  /** The row of the new scene: kept or left out as a whole, with all it holds. */
-  const sceneRow = (added: ProposedScene, current: Shown): HTMLTableRowElement => {
+  /** The row of the new scene: kept or left out as a whole, with all it holds, and each effect kept or left out alone. */
+  const sceneRow = (added: ProposedScene, current: Shown, variables: readonly AssistantVariable[]): HTMLTableRowElement => {
     const line = row(["", "New scene", "Not in the campaign", ""]);
+    const proposed = line.lastElementChild;
+    const fill = (focus?: string): void => {
+      proposed?.replaceChildren(
+        ...newSceneParts(added, added.sceneId, variables, current.left).map((part) => {
+          const div = document.createElement("div");
+          if (part.effect === undefined) {
+            div.textContent = part.text;
+            return div;
+          }
+          const key = part.effect;
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.checked = part.left !== true;
+          box.disabled = !current.keptScene;
+          box.dataset["effect"] = key;
+          box.setAttribute("aria-label", `Keep the effect: ${part.text}`);
+          box.addEventListener("change", () => {
+            if (shown !== current) return;
+            if (box.checked) current.left.delete(key);
+            else current.left.add(key);
+            keep(current);
+            fill(key);
+          });
+          div.append(box, " ", part.text);
+          return div;
+        }),
+      );
+      if (focus !== undefined) proposed?.querySelector<HTMLInputElement>(`[data-effect="${focus}"]`)?.focus();
+    };
     const box = document.createElement("input");
     box.type = "checkbox";
     box.checked = true;
@@ -458,19 +597,18 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       if (shown !== current) return;
       current.keptScene = box.checked;
       keep(current);
+      fill();
     });
     line.firstElementChild?.appendChild(box);
-    const proposed = line.lastElementChild;
-    for (const text of newSceneLines(added, added.sceneId)) {
-      const part = document.createElement("div");
-      part.textContent = text;
-      proposed?.appendChild(part);
-    }
+    fill();
     return line;
   };
 
   newScene.addEventListener("change", () => {
     allowNew = newScene.checked;
+    // The picks go with the option: turned off and on again, none is picked (S29.1).
+    picked = new Set();
+    render();
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -493,7 +631,10 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     const current = shown;
     if (current === null || current.proposal === null || whyNotAccepted(current.asked.revision, campaign?.revision ?? null, current.copy) !== null) return;
     clearProposal();
-    if (current.proposal.added !== null) allowNew = false;
+    if (current.proposal.added !== null) {
+      allowNew = false;
+      picked = new Set();
+    }
     say("Applied as one change. Undo takes it back.");
     accept(current.proposal.edit, current.asked.revision);
     render();

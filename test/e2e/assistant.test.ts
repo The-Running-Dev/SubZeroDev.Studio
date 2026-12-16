@@ -616,4 +616,119 @@ describe("the assistant view", () => {
       await app.close();
     }
   });
+  it("offers up to four variables for a new scene, shows each effect, leaves one out, and accepts them as one step (S29.1, S29.4 to S29.7)", { timeout: 900_000 }, async () => {
+    const moon = readHollowMoon() as { campaign: { content: { nodes: Record<string, Node>; variables: Record<string, unknown> } }; strings: Record<string, string> };
+    const names = Object.keys(moon.campaign.content.variables);
+    expect(names).toHaveLength(73);
+    const scene = {
+      label: "Buy a round",
+      effects: [
+        { variable: "gold", change: "subtract", value: 15 },
+        { variable: "item_potion", change: "add", value: 1 },
+      ],
+      text: "The room cheers.",
+      next: [{ label: "Sit down", effects: [], goto: "town" }],
+    };
+    const answered = (...additions: unknown[]): { content: string } => ({ content: JSON.stringify({ reply: "Here is a scene.", changes: [], additions }) });
+    const TOGGLE = "#assistant-new-scene";
+    const VARIABLE = (name: string): string => `#assistant-variable-list input[data-variable="${name}"]`;
+    const model = await startFakeModel({ answer: answered(scene) });
+    const userData = writeFiles({ "settings.json": JSON.stringify({ studioSettings: 1, recentFiles: [], assistant: { address: model.address, model: "fake-model:1b" } }) });
+    const campaign = join(writeFiles({ "moon.campaign.json": JSON.stringify(moon) }), "moon.campaign.json");
+    const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+    delete env["ELECTRON_RUN_AS_NODE"];
+    const app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${userData}`], env, timeout: 60_000 });
+    try {
+      await app.evaluate(({ dialog }, opened) => {
+        dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [opened] })) as typeof dialog.showOpenDialog;
+        dialog.showMessageBoxSync = (() => 0) as typeof dialog.showMessageBoxSync;
+      }, campaign);
+      const window = await app.firstWindow();
+      await window.click("#open");
+      await window.waitForSelector(`#editor section[data-node-id="town"]`, { timeout: 60_000 });
+      const select = async (id: string): Promise<void> => {
+        await window.click(`#editor section[data-node-id="${id}"] h2`);
+      };
+      const chats = (): number => model.requests.filter((request) => request.url.endsWith("/chat/completions")).length;
+      const ask = async (message: string): Promise<void> => {
+        const before = chats();
+        await window.fill("#assistant-message", message);
+        await window.click("#assistant-send");
+        while (chats() === before) await new Promise((resolve) => setTimeout(resolve, 50));
+        await window.waitForSelector("#assistant-send:enabled", { timeout: 60_000 });
+      };
+      const shown = (): Promise<string> => window.textContent("#assistant-changes").then((text) => text ?? "");
+      const sentVariables = (): { name: string }[] | undefined => {
+        const sent = model.requests.filter((request) => request.url.endsWith("/chat/completions")).at(-1)!.body as { messages: { content: string }[] };
+        const content = sent.messages[1]?.content ?? "";
+        return (JSON.parse(content.slice(content.indexOf("\n") + 1)) as { variables?: { name: string }[] }).variables;
+      };
+      await select("town");
+      await window.click("#assistant-panel summary");
+      await window.waitForSelector("#assistant-send:enabled", { timeout: 10_000 });
+
+      // S29.1: nothing is offered with the option off; with it on, all 73, and a fifth cannot be picked.
+      expect(await window.isVisible("#assistant-variables")).toBe(false);
+      await window.check(TOGGLE);
+      expect(await window.$$eval("#assistant-variable-list input", (boxes) => boxes.length)).toBe(73);
+      for (const name of ["gold", "item_potion", "hp", "weapon"]) await window.check(VARIABLE(name));
+      expect(await window.isDisabled(VARIABLE("armor"))).toBe(true);
+      expect(await window.isDisabled(VARIABLE("gold"))).toBe(false);
+      await window.uncheck(VARIABLE("hp"));
+      await window.uncheck(VARIABLE("weapon"));
+      expect(await window.isDisabled(VARIABLE("armor"))).toBe(false);
+
+      // S29.2: only the two picked are sent, in campaign order, with their labels.
+      await ask("Let the player buy a round for fifteen gold and get a potion.");
+      expect(sentVariables()?.map((variable) => variable.name)).toEqual(["gold", "item_potion"]);
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+
+      // S29.4: each effect is under its choice, with the warning beside the subtraction; picks stay for the next message.
+      const proposal = await shown();
+      expect(proposal).toContain("Subtract 15 from Gold. A player with less than 15 Gold can still choose this.");
+      expect(proposal).toContain("Add 1 to Red draught");
+      expect(proposal).not.toContain("sets no variables");
+      expect(await window.isChecked(VARIABLE("gold"))).toBe(true);
+
+      // S29.6: an effect can be left out alone, and the rest are accepted.
+      await window.uncheck(`#assistant-changes input[data-effect="new.1"]`);
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      await window.click("#assistant-accept");
+      await dirty(window);
+      await window.waitForSelector(`#editor section[data-node-id="scene"]`, { timeout: 30_000 });
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+      await menu(app, "save");
+      await clean(window);
+      const saved = JSON.parse(readFileSync(campaign, "utf8")) as { campaign: { content: { nodes: Record<string, { choices: { effects?: unknown[] }[] }> } } };
+      expect(saved.campaign.content.nodes["town"]!.choices.at(-1)!.effects).toEqual([{ op: "decrement", var: "gold", by: 15 }]);
+      expect(saved.campaign.content.nodes["scene"]!.choices[0]).not.toHaveProperty("effects");
+      await menu(app, "undo");
+      await window.waitForSelector(`#editor section[data-node-id="scene"]`, { state: "detached", timeout: 30_000 });
+
+      // S29.1: the picks are cleared once the scene was accepted, on turning the option off and on, and on another scene and back.
+      await window.check(TOGGLE);
+      const picked = (): Promise<number> => window.$$eval("#assistant-variable-list input:checked", (boxes: HTMLElement[]) => boxes.length);
+      expect(await picked()).toBe(0);
+      await window.check(VARIABLE("gold"));
+      await window.uncheck(TOGGLE);
+      expect(await window.isVisible("#assistant-variables")).toBe(false);
+      await window.check(TOGGLE);
+      expect(await picked()).toBe(0);
+      await window.check(VARIABLE("gold"));
+      await select("start");
+      await select("town");
+      await window.check(TOGGLE);
+      expect(await picked()).toBe(0);
+
+      // S29.7: an effect on a variable not picked proposes nothing and says so.
+      await window.check(VARIABLE("gold"));
+      model.answer = answered({ ...scene, effects: [{ variable: "hp", change: "subtract", value: 5 }] });
+      await ask("Hurt the player.");
+      await window.waitForFunction(() => document.getElementById("assistant-status")?.textContent?.includes("could not be used") === true, undefined, { timeout: 120_000 });
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+    } finally {
+      await model.stop();
+      await app.close();
+    }
+  });
 });

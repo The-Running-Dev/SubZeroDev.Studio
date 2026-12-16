@@ -79,7 +79,7 @@ function describeAssistantError(error: AssistantError): string {
     case "no-model":
       return error.model === null ? "Choose a model first." : `The model server has no model named ${error.model}.`;
     case "too-large":
-      return "This scene and its message are too large to send. Shorten the message or the scene.";
+      return "This scene and its message are too long for the assistant. Shorten the message or the scene, or pick fewer variables.";
     case "busy":
       return "A question is already waiting in this window.";
     case "cancelled":
