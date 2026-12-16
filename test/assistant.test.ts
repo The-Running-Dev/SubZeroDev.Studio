@@ -197,3 +197,89 @@ describe("ask", () => {
     expect(await ask({ address, model: "m" }, request, new AbortController().signal)).toEqual({ ok: false, error: { kind: "unreachable", address } });
   });
 });
+
+describe("ask with a new scene allowed (S28.2, S28.7, S28.8)", () => {
+  const withPlaces: AssistantRequest = { ...request, context: { ...request.context, places: ["quarry-wave", "road", "start"] } };
+  const scene = { label: "Search the well", text: "You lower the bucket.", next: [{ label: "Back", goto: "road" }] };
+  interface Sent {
+    messages: { role: string; content: string }[];
+    response_format: { json_schema: { schema: { required: string[]; properties: Record<string, { type: string; maxItems?: number; items?: { properties: { next: { minItems: number; maxItems: number; items: { properties: { goto: { enum: string[] } } } } } } }> } } };
+  }
+  const lastBody = (server: FakeModel): Sent => server.requests.at(-1)!.body as Sent;
+
+  it("S28.2: without places the format has no additions and the instructions are those of S27; with them the format requires at most one, whose gotos are the places", async () => {
+    const server = await serve({ answer: answerWith({ reply: "Done.", changes: [] }) });
+    const settings = { address: server.address, model: "m" };
+    await ask(settings, request, new AbortController().signal);
+    const off = lastBody(server);
+    expect(Object.keys(off.response_format.json_schema.schema.properties)).toEqual(["reply", "changes"]);
+    expect(off.response_format.json_schema.schema.required).toEqual(["reply", "changes"]);
+    expect(JSON.stringify(off)).not.toContain("additions");
+    expect(JSON.stringify(off)).not.toContain("places");
+
+    server.answer = answerWith({ reply: "Done.", changes: [], additions: [] });
+    await ask(settings, withPlaces, new AbortController().signal);
+    const on = lastBody(server);
+    expect(on.messages[0]!.content.startsWith(off.messages[0]!.content)).toBe(true);
+    expect(on.messages[0]!.content.length).toBeGreaterThan(off.messages[0]!.content.length);
+    const { properties, required } = on.response_format.json_schema.schema;
+    expect(required).toEqual(["reply", "changes", "additions"]);
+    expect(properties["additions"]?.maxItems).toBe(1);
+    const next = properties["additions"]?.items?.properties.next;
+    expect(next?.minItems).toBe(1);
+    expect(next?.maxItems).toBe(3);
+    expect(next?.items.properties.goto.enum).toEqual(["quarry-wave", "road", "start"]);
+    expect(on.messages[1]!.content).toContain('"places":["quarry-wave","road","start"]');
+  });
+
+  it("S28.2: an answer with one addition is returned with it, and one with none or an empty list adds nothing", async () => {
+    const server = await serve({ answer: answerWith({ reply: "Added.", changes: [], additions: [scene] }) });
+    const settings = { address: server.address, model: "m" };
+    expect(await ask(settings, withPlaces, new AbortController().signal)).toEqual({ ok: true, value: { reply: "Added.", changes: [], additions: [scene] } });
+    server.answer = answerWith({ reply: "Nothing.", changes: [], additions: [] });
+    expect(await ask(settings, withPlaces, new AbortController().signal)).toEqual({ ok: true, value: { reply: "Nothing.", changes: [] } });
+    server.answer = answerWith({ reply: "Nothing.", changes: [] });
+    expect(await ask(settings, withPlaces, new AbortController().signal)).toEqual({ ok: true, value: { reply: "Nothing.", changes: [] } });
+  });
+
+  it("S28.7: an addition when none was allowed, two, a goto that is not a place, no choices, four and an empty or blank text are not used", async () => {
+    const server = await serve();
+    const settings = { address: server.address, model: "m" };
+    const one = { label: "On", goto: "road" };
+    const cases: [unknown, AssistantRequest, string][] = [
+      [scene, request, "unknown-target"],
+      [[scene, scene], withPlaces, "not-in-form"],
+      [{ ...scene, next: [{ label: "Away", goto: "cross" }] }, withPlaces, "unknown-target"],
+      [{ ...scene, next: [] }, withPlaces, "not-in-form"],
+      [{ ...scene, next: [one, one, one, one] }, withPlaces, "not-in-form"],
+      [{ ...scene, text: "" }, withPlaces, "not-in-form"],
+      [{ ...scene, text: "  \n" }, withPlaces, "not-in-form"],
+      [{ ...scene, label: "" }, withPlaces, "not-in-form"],
+      [{ ...scene, label: "   " }, withPlaces, "not-in-form"],
+      [{ ...scene, next: [{ label: "", goto: "road" }] }, withPlaces, "not-in-form"],
+      [{ ...scene, next: [{ label: " ", goto: "road" }] }, withPlaces, "not-in-form"],
+      [{ label: "x", text: "y" }, withPlaces, "not-in-form"],
+      [null, withPlaces, "not-in-form"],
+      ["a scene", withPlaces, "not-in-form"],
+    ];
+    for (const [addition, asked, reason] of cases) {
+      server.answer = answerWith({ reply: "x", changes: [], additions: Array.isArray(addition) && addition.length === 2 ? addition : [addition] });
+      expect(await ask(settings, asked, new AbortController().signal), JSON.stringify(addition)).toEqual({ ok: false, error: { kind: "bad-answer", reason } });
+    }
+    server.answer = answerWith({ reply: "x", changes: [], additions: "a scene" });
+    expect(await ask(settings, withPlaces, new AbortController().signal)).toEqual({ ok: false, error: { kind: "bad-answer", reason: "not-in-form" } });
+  });
+
+  it("S28.8: an earlier answer with an addition is sent whole, in the chat, whether or not this request lists places", async () => {
+    const server = await serve({ answer: answerWith({ reply: "Shorter.", changes: [], additions: [scene] }) });
+    const settings = { address: server.address, model: "m" };
+    const earlier = { sceneId: "quarry-wave", message: "Add a scene.", answer: { reply: "Added.", changes: [], additions: [scene] } };
+    for (const asked of [withPlaces, request]) {
+      await ask(settings, { ...asked, turns: [earlier], message: "Make the new scene shorter." }, new AbortController().signal);
+      const { messages } = lastBody(server);
+      expect(messages.map((message) => message.role)).toEqual(["system", "user", "user", "assistant", "user"]);
+      expect(JSON.parse(messages[3]!.content)).toEqual(earlier.answer);
+      expect(messages[4]!.content).toBe("Make the new scene shorter.");
+    }
+  });
+});

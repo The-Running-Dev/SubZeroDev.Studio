@@ -1,7 +1,7 @@
 // S25.6's rules for when Accept is offered, without a window.
 import { describe, expect, it } from "vitest";
 import type { AssistantTurn, Finding } from "../src/shared/contract.ts";
-import { defaultChosen, exchangesOf, leftOutText, newErrors, onlyScenes, settle, whyNotAccepted, withoutScene } from "../src/ui/assistant.ts";
+import { defaultChosen, exchangesOf, leftOutText, newErrors, newSceneLines, onlyScenes, settle, whyNotAccepted, withoutScene } from "../src/ui/assistant.ts";
 
 const finding = (severity: Finding["severity"], code: string, pointer: string, message = code): Finding => ({ stage: "schema", severity, code, message, location: { pointer } as Finding["location"] });
 
@@ -77,5 +77,23 @@ describe("the conversation (S27.4, S27.7)", () => {
     expect(leftOutText({ sceneIds: ["x", "y"], turns: 0 })).toBe("Left out to fit: x, y.");
     expect(leftOutText({ sceneIds: [], turns: 1 })).toBe("1 earlier message and its answer left out to fit.");
     expect(leftOutText({ sceneIds: ["x"], turns: 3 })).toBe("3 earlier messages and their answers left out to fit. Left out to fit: x.");
+  });
+});
+
+describe("a new scene in the view (S28.4, S28.6)", () => {
+  const scene = { label: "Search the well", text: "You lower the bucket.", next: [{ label: "Pull it up", goto: "town" }, { label: "Leave it", goto: "road" }] };
+
+  it("S28.4: says the choice to it, its text, each choice with where it leads, and that it sets no variables", () => {
+    const lines = newSceneLines(scene, "scene").join("\n");
+    expect(lines).toContain("Search the well");
+    expect(lines).toContain("scene");
+    expect(lines).toContain("You lower the bucket.");
+    expect(lines).toContain("Pull it up (goes to town)");
+    expect(lines).toContain("Leave it (goes to road)");
+    expect(lines).toContain("sets no variables");
+  });
+
+  it("S28.6: with nothing kept, Accept is not offered and the reason says to keep a text or the scene", () => {
+    expect(whyNotAccepted(3, 3, "none")).toMatch(/Keep at least one/);
   });
 });
