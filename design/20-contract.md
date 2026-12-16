@@ -77,7 +77,7 @@ Each one names the module that keeps it, and each can be checked by an assertion
 31. **Accepting a proposal is one edit on its own base.** A proposal is applied only through
     `applyEdit`, only while the current revision equals its `baseRevision`, and only after a check of
     the copy gave no error finding that the current findings lack. The edit applied is the one whose
-    copy was checked: the texts the author keeps, and no other. — `ui`
+    copy was checked: the texts and the new scene the author keeps, and nothing else. — `ui`
 32. **Only the selection and its neighbours are sent.** Every string of the campaign in an
     `AssistantRequest`'s `context` is the campaign's title, or belongs to the selected scene or to a
     scene one edge from it. Its `turns` are all about the selected scene. — `document`
@@ -87,10 +87,15 @@ Each one names the module that keeps it, and each can be checked by an assertion
     whose host is `127.0.0.1`, `localhost` or `[::1]`, follows no redirect, and asks for no model whose
     tag is `cloud` or ends in `-cloud`. — `assistant`
 35. **The model names targets, not paths.** A proposal changes only the text of targets listed in the
-    request it answers, and a request lists only targets the author chose. An answer that names any
+    request it answers, and adds only what invariant 37 allows. A request lists only targets the author
+    chose. An answer that names any
     other target, or one target twice, proposes nothing. — `assistant`, `document`, `ui`
 36. **Conversations are not kept.** No message, answer or proposal is written to disk or to a log.
     — `ui`, `assistant`
+37. **A new scene comes only when allowed, and always has a way on.** An answer adds a scene only when its
+    request lists `places`, and then at most one, with one to three choices that each go to a listed
+    place, and no text or label empty or blank. Any other answer that adds one proposes nothing. Studio
+    allocates every id and key. — `assistant`, `document`, `ui`
 
 ## Public surface
 
@@ -266,10 +271,17 @@ interface AssistantContext {
   readonly scene: AssistantScene;
   readonly targets: readonly string[];   // the chosen ones of `assistantTargets`, in its order
   readonly neighbours: readonly AssistantScene[];
+  readonly places?: readonly string[];   // scene ids; absent unless the author allows a new scene
+}
+interface AssistantNewScene {
+  readonly label: string;                // of the new choice in the selected scene
+  readonly text: string;                 // of the new scene
+  readonly next: readonly { readonly label: string; readonly goto: string }[]; // 1 to 3; `goto` from `places`
 }
 interface AssistantReply {
   readonly reply: string;
   readonly changes: readonly { readonly target: string; readonly text: string }[];
+  readonly additions?: readonly AssistantNewScene[]; // at most one; absent when the request has no `places`
 }
 interface AssistantTurn {
   readonly sceneId: string;
@@ -287,18 +299,30 @@ interface BuiltRequest {
 }
 
 function assistantTargets(document: PortableCampaign, sceneId: string): readonly string[];
+function canAddScene(document: PortableCampaign, sceneId: string): boolean;
 function assistantRequest(
   document: PortableCampaign,
   sceneId: string,
   chosen: readonly string[],
   turns: readonly AssistantTurn[],
   message: string,
+  newScene?: boolean,                    // false when left out
 ): Result<BuiltRequest, { readonly kind: "too-large" }>;
 
 interface ProposedText { readonly target: string; readonly at: string; readonly before: string; readonly after: string }
-interface Proposal { readonly edit: Edit; readonly texts: readonly ProposedText[] }
+interface ProposedScene extends AssistantNewScene { readonly sceneId: string; readonly choiceId: string }
+interface Proposal {
+  readonly edit: Edit;
+  readonly texts: readonly ProposedText[];
+  readonly added: ProposedScene | null;
+}
 
-function proposalOf(document: PortableCampaign, sceneId: string, changes: AssistantReply["changes"]): Proposal | null;
+function proposalOf(
+  document: PortableCampaign,
+  sceneId: string,
+  changes: AssistantReply["changes"],
+  addition?: AssistantNewScene,
+): Proposal | null;
 ```
 
 - `assistantTargets` gives every target the author may choose in the scene: `scene.text`, then
@@ -307,6 +331,11 @@ function proposalOf(document: PortableCampaign, sceneId: string, changes: Assist
 - `assistantRequest` lists as `targets` the names in `chosen` that `assistantTargets` gives, and ignores
   any other. None is allowed: the model can then only answer in words. The scene's text and labels are
   in the context whether chosen or not.
+- `canAddScene` is true when the scene is a `choice` node of the document. With `newScene` true and
+  `canAddScene` true, `assistantRequest` gives `places`: the selected scene's id, which always goes in,
+  then the id of each neighbour in the request whose node is a `choice` or an `ending`, in document order.
+  Such a neighbour and its id are fitted together: both go in or neither does. Otherwise there is no
+  `places` field, and the request is the one built without `newScene`.
 - `assistantRequest` always includes the title, the selected scene, its targets and the message, and
   returns `too-large` when those alone pass `MAX_REQUEST_BYTES`. It then adds the turns whose
   `sceneId` is the selected scene, newest first, until one does not fit, so the turns sent are always
@@ -314,10 +343,14 @@ function proposalOf(document: PortableCampaign, sceneId: string, changes: Assist
   fits.
 - A neighbour is a scene of this document joined to the selected one by an edge of the story
   projection, in either direction. A scene of an included campaign is not one.
-- `proposalOf` takes the document the request was built from, and the answer's changes or those of them
-  the author keeps. It drops a change whose text is the
-  text already there and returns `null` when none is left. Its edit is the `setText` edits joined
-  into one, labelled `Apply the assistant's changes to <scene id>`.
+- `proposalOf` takes the document the request was built from, and the answer's changes and addition or
+  those of them the author keeps. It drops a change whose text is the text already there, and returns
+  `null` when no change is left and there is no addition. Its edit is the `setText` edits joined into
+  one, then for an addition those that add the scene (`newSceneId`), its text, its choices in order and
+  their labels, and the choice to it at the end of the selected scene's list. Each is made against the
+  document as the ones before it leave it. It is labelled `Apply the assistant's changes to <scene id>`.
+- It returns `null` when the addition breaks invariant 37, the selected scene is not a `choice` node, or
+  a `goto` names no scene of the document.
 
 ### Shared result and finding types
 
@@ -533,8 +566,13 @@ function ask(settings: AssistantSettings, request: AssistantRequest, signal: Abo
 - `listModels` reads `GET <address>/models` and leaves out the models invariant 34 refuses.
 - `ask` sends one `POST <address>/chat/completions` with `stream: true`, a limit of 1,024 answer
   tokens and a `json_schema` response format built from the request: `reply`, a string, and
-  `changes`, whose `target` is one of the request's `targets`. It checks the finished answer against
-  the same rules itself, because not every server enforces the format.
+  `changes`, whose `target` is one of the request's `targets`. When the request has `places`, the format
+  also requires `additions`, a list of at most one, whose every `goto` is one of them, and the fixed
+  instructions say what it is for. When it has none, the instructions and the format are those without it.
+  `ask` checks the finished answer against the same rules itself, because not every server enforces the
+  format. An answer that leaves `additions` out, or gives an empty list, adds nothing.
+- The `turns` are sent as they are, so an earlier answer that added a scene is sent with it whether or
+  not this request has `places`.
 - `ask` sends the campaign's text as data under fixed instructions. Text in a campaign that reads
   like an instruction can at most change the words of an answer (invariant 35).
 - Aborting the signal closes the connection and gives `cancelled`. Five minutes with nothing
@@ -797,7 +835,7 @@ type AssistantError =
 | `busy` | The window already has a question open | Yes, after it ends | Offer to cancel it |
 | `cancelled` | The author cancelled, or the window moved on | Yes | Put the message back in the box |
 | `timeout` | Five minutes passed with nothing received | Yes, by the author | Say that the model stopped answering |
-| `bad-answer` | The answer hit the token limit, is not the required JSON, or breaks invariant 35 | Yes, by the author | Say that the answer could not be used; offer to ask again |
+| `bad-answer` | The answer hit the token limit (`cut-short`), is not the required JSON or adds a scene in a form invariant 37 refuses (`not-in-form`), names a target or place the request does not list, names a target twice, or adds a scene when the request lists no places (`unknown-target`) | Yes, by the author | Say that the answer could not be used; offer to ask again |
 | `server` | The server answers any other error status, a redirect included | As the author judges | Show its message |
 
 ### `bridge` — `StudioError`
@@ -831,9 +869,10 @@ The design does not yet determine these signatures:
 2. **Simulation table descriptors.** `TableProjection` names a table by pointer; the form's
    column types, enums and references come from the vendored schema. The shape of the
    descriptor that the form generator reads is decided in `/plan`.
-3. **The AI assistant beyond a story's text.** The surface above covers text changes to one story
-   scene. What a request and an answer hold for structural story changes, for simulations and for
-   worlds is designed after the story-text slices, and may extend `AssistantContext`, `AssistantReply` and `proposalOf`.
+3. **The AI assistant beyond a story scene and one new scene.** The surface above covers text changes to
+   one story scene and one new scene from it. What a request and an answer hold for other changes to a
+   story's shape, for simulations and for worlds is designed after S28 has been tried, and may extend
+   `AssistantContext`, `AssistantReply` and `proposalOf`.
 4. **Kind adapters.** How each adapter derives parameter values from a kind's projection, the
    metric ids, and which view field each reads are pinned by test for each kind against engine 0.19.2
    (S17, S18, S19).

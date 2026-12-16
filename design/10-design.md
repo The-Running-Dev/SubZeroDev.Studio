@@ -2,8 +2,8 @@
 
 Studio is a desktop app that lets an author open, edit, check, play and save a Game Engine campaign
 without seeing its JSON. This document designs the brief's three tools: the visual editor, the
-balancing tools and the AI authoring assistant. The assistant's design covers its first job, text
-changes to a story, in full; what is left for the other kinds is in *Open questions*.
+balancing tools and the AI authoring assistant. The assistant's design covers text changes to a story
+and one new scene in full; what is left for the other kinds is in *Open questions*.
 
 ## Premises
 
@@ -70,9 +70,10 @@ the change or discards it.
 
 **The assistant is a conversation that ends in proposals.** The author selects a scene, writes a
 message, and a model running on the author's machine answers. An answer is words, and where it
-suits, new text for named places in that scene. Studio turns the new text into one edit, checks it
-on a copy and shows it beside the old text. The model never writes JSON into the campaign, never
-names a path in it and never applies anything.
+suits, new text for named places in that scene and, when the author allows it, one new scene that a
+new choice leads to. Studio turns these into one edit, checks it on a copy and shows it before
+anything changes. The model never writes JSON into the campaign, never names a path in it and never
+applies anything.
 
 ## Data model
 
@@ -219,12 +220,19 @@ form. It also lists the *targets*: the places in the selected scene whose text t
 replace. The author chooses them before asking, from the scene's text and its choices' labels. The
 scene's text alone is chosen to begin with, and again whenever another scene is selected. A text whose
 key the campaign uses in more than one place cannot be chosen, because changing it would change the
-other places too. With no target chosen, the model can only answer in words.
+other places too.
+
+The author can also allow *one new scene*. It is off to begin with, and again whenever another scene is
+selected or a new scene is accepted: with it still on, "make the new scene shorter" would add a second
+one. It is offered only where the selected scene is a choice scene. The context then lists the *places*
+the new scene may lead on to: the selected scene, and each linked scene that is sent and is a choice
+scene or an ending. A branch is not a place, because the player never sees one. With no target chosen
+and no new scene allowed, the model can only answer in words.
 
 **Assistant request.** The context, the earlier exchanges about the same scene, and the new message.
 It is at most 6,000 bytes. The title, the selected scene and the message always go in whole; exchanges
 are added from the newest back until one does not fit, then linked scenes in document order where they
-fit. An exchange or a linked scene is sent whole or not at all. The view names what was left out.
+fit, each together with its entry among the places if it has one. An exchange or a linked scene is sent whole or not at all. The view names what was left out.
 
 Exchanges go before linked scenes because "make that shorter" means nothing without the exchange it
 refers to. The other way round, 16 of Hollow Moon's 85 scenes have so many links that an exchange with a
@@ -236,11 +244,17 @@ error. At its usual settings Ollama holds 4,096 tokens for the question and the 
 answer of up to 1,024 tokens. It is an estimate: text in some other scripts costs more tokens per
 byte, and a server set to hold less can still overflow.
 
-**Proposal.** One per window at most: the new text for each target the model named, which of them the
-author keeps (all, to begin with), the edit made from the kept ones, the revision it was made against,
-the old text, and the findings of the check on a copy.
+**Proposal.** One per window at most: the new text for each target the model named, the new scene if
+there is one, which of these the author keeps (all, to begin with), the edit made from the kept ones,
+the revision it was made against, the old text, and the findings of the check on a copy.
 A later answer that proposes something replaces it; an answer with only words leaves it. It is
 *stale* while the current revision is not its own; that is derived.
+
+**New scene.** Part of a proposal: the label of a new choice at the end of the selected scene's list,
+the text of the choice scene it leads to, and that scene's own one to three choices, each with a label
+and one of the listed places. It always has a way on, because the engine's checks do not report a choice
+scene without one. It is kept or left out whole. It sets no variable and has no requirement or effect,
+and the view says so: a scene in which the player finds a coin gives them no coin.
 
 ## Module boundaries
 
@@ -395,28 +409,31 @@ new run, and it never replaces a campaign that is open.
 **Asking the assistant.** The author selects a story scene, writes a message and sends it. This needs
 a model to have been chosen; until then the view explains that the author runs a model server
 themselves, asks for its address and lists the models it offers.
-1. The author leaves the scene's text as the only one the model may change, or chooses others.
+1. The author leaves the scene's text as the only one the model may change, or chooses others, and
+   allows a new scene if they want one.
    `document` builds the request from the current document and that choice, within the size limit.
 2. `shell` passes it to `assistant`, which adds Studio's fixed instructions and the form the answer
-   must take, and sends it to the author's model server. The form allows words and new text for the
-   listed targets, and nothing else.
+   must take, and sends it to the author's model server. The form allows words, new text for the
+   listed targets and, only if the author allowed it, one new scene; and nothing else.
 3. The view shows that it is waiting, for how long, and a Cancel button. The first answer after the
    server starts can take minutes, while it loads the model.
-4. `assistant` reads the answer. One that is not in the form, or names a target that was not listed,
-   is an error: nothing of it is proposed.
+4. `assistant` reads the answer. One that is not in the form, names a target or a place that was not
+   listed, or adds a scene that was not allowed, is an error: nothing of it is proposed.
 5. The view adds the exchange to the conversation, so the author's next message about this scene can
-   refer to it. If the answer holds new text that differs from the old, `document` makes one edit from
-   it and applies it to a copy, and `engine-host` checks the copy. The view shows the scene it is for,
-   each place with its old and new text, and any error the change would add. An earlier proposal stays
+   refer to it. If the answer holds new text that differs from the old, or a new scene, `document`
+   makes one edit from it and applies it to a copy, and `engine-host` checks the copy. The view shows
+   the scene it is for, each target with its old and new text, the new scene with where each of its
+   choices leads, and any error the change would add. An earlier proposal stays
    on screen until then, and stays if the message fails, is cancelled or is answered in words alone.
-6. The author can leave out any of the new texts, and take it back in. Each time, the edit is made
-   again from the kept ones and a new copy is checked.
+6. The author can leave out any of the new texts or the new scene, and take it back in. Each time, the
+   edit is made again from what is kept and a new copy is checked.
 
-**Accepting a proposal.** This is allowed only while the proposal is not stale, at least one text is
-kept, the check of exactly the kept texts has finished, and they add no error the campaign did not have
-already. `document` applies them as one edit; it is checked like any other, and undo reverses all of
-it. The texts left out are dropped with the proposal. Discard drops all of it and leaves the
-conversation.
+**Accepting a proposal.** This is allowed only while the proposal is not stale, at least one text or
+the new scene is kept, the check of exactly what is kept has finished, and it adds no error the campaign
+did not have already. `document` applies it as one edit; it is checked like any other, and undo reverses
+all of it. What was left out is dropped with the proposal. Discard drops all of it and leaves the
+conversation. The selected scene stays selected, and the author changes an accepted new scene as any
+other: its choices, where they go, and what they set.
 
 **Creating a campaign.** "New story-graph campaign" makes a minimal document that passes every
 check: one start node, one ending, a catalog entry and their strings. The author fills it in
@@ -491,7 +508,7 @@ campaign of each kind for the "open, edit, save, play" criterion.
 | Assistant | The address is not this machine's, or the model is one its server runs in a cloud | Check before sending | Nothing is sent | Which of the two, and why Studio refuses it | Settings as they were |
 | Assistant | The server does not have the model | The server's reply | Nothing | The model's name, and the models it does have | Message kept |
 | Assistant | The selected scene and the message alone are over the size limit | Building the request | Nothing is sent | That the scene is too long for the assistant | Message kept |
-| Assistant | The answer is cut short, not in the form, or names an unlisted target | Reading the answer | The answer is dropped | That the model's answer could not be used, with a way to ask again | Message kept; no proposal |
+| Assistant | The answer is cut short, not in the form, names an unlisted target or place, or adds a scene not allowed | Reading the answer | The answer is dropped | That the model's answer could not be used, with a way to ask again | Message kept; no proposal |
 | Assistant | The server sends nothing for five minutes | Timer | The request is closed | That the model stopped answering | Message kept |
 | Assistant | The server reports any other error | Its reply | Nothing | The server's message | Message kept |
 | Assistant | The proposal would add an error | Check on the copy | Accept is not offered | The finding, beside the proposal | Document unchanged |
@@ -644,17 +661,30 @@ author asking, except the single automatic restart of `engine-host`.
     - Rejected: a share of the request kept for each. Two limits to explain, and either can stand empty
       while the other is full.
     - Rejected: sending only the last answer's text. The author could not return to an earlier one.
+24. **The first change to a story's shape** (2026-12-16, after S27). Chosen: one new scene with the
+    choice that leads to it, allowed by the author for each scene they select, its ways on limited to
+    listed scenes.
+    - Rejected: always allowing it. Asked a question, or only to make the text more tense, the model
+      added a scene nobody wanted in seven of ten answers.
+    - Rejected: several scenes at once. More to read and check in one answer, and nothing yet shows that
+      the model keeps them consistent.
+    - Rejected: a new choice to a scene that already exists, first. The author does that by hand with one
+      click and a label; a scene is what takes writing.
+    - Rejected: letting a new scene lead to a branch. Offered branches, the model sent choices to ones
+      such as `heal-cap`, which limits healing and means nothing to the player.
+    - Rejected: letting the model set variables or requirements. It is not told which exist, and a wrong
+      one can pass the checks.
 
 ## Open questions
 
 The playtest pane's parameter forms for the world's other actions (build, hire, set a price and
 the rest) are not designed here. The "Advance 1 tick" control is all S11 needs.
 
-**The assistant beyond text.** Premises 15 and 17 need it to propose structural changes to a story
-(a new scene, a choice, where a choice goes) and changes to simulations and worlds. This design does
-not yet say what is selected there, which scenes or rows count as neighbours, or what the targets
-are. That waits for the first slice to show that a small local model gives proposals worth
-accepting. The seams do not change: `document` decides what is sent and builds the edit.
+**The assistant beyond one new scene.** Premises 15 and 17 also need it to propose a choice between
+scenes that exist, a new ending, where a choice goes, and changes to simulations and worlds. This design
+does not yet say what is selected in a simulation or a world, which rows count as neighbours, or what
+the targets are. That waits until S28 has been tried. The seams do not change: `document` decides what
+is sent and builds the edit.
 
 **What "on this machine" can prove.** Studio can refuse an address that is not this machine's own
 and a model named as a cloud one. It cannot see what the server does next: a server on this machine
@@ -676,8 +706,16 @@ After S26 the same model was asked about five scenes, with the scene's text alon
 tense.", then "Make it half as long.", then "I liked your first version better. Give me that one again."
 With the earlier exchanges in the request, each second answer shortened the first one and each third gave
 the first one back word for word, in 6 to 12 seconds. Without them, the second shortened the original text
-and the third proposed nothing. How it follows a conversation about several texts at once, or after the
-author has accepted some, has not been tried; S27 does that.
+and the third proposed nothing. S27 then asked about three texts at once, each answer accepted: a shorter
+second answer came back as asked in five of five, the first version in none.
+
+After S27 the same model was asked about the same five scenes through a form with room for one new scene,
+its ways on limited to the listed places. Asked for something new, such as "Let the player search the old
+well.", it added one scene in the required form in five of five, in 15 to 48 seconds, and "Make the new
+scene shorter." shortened it in five of five, in 9 to 19 seconds. Asked "What could happen here next?" or
+"Make this more tense." through the same form, it added a scene in seven of ten, some with the choices
+written out again in the text. In 22 of Hollow Moon's 37 choice scenes the selected scene is the only
+place, because travel there goes through branches: a new scene then always leads back.
 
 Nothing else is open. The four left open when this design merged were answered on 2026-12-12 and are recorded in
 [the decision log](90-decisions.md): the platforms and signing (*Distribution*), included
