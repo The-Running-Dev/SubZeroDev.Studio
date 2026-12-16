@@ -33,6 +33,14 @@ function lastContext(model: Awaited<ReturnType<typeof startFakeModel>>): { scene
   return JSON.parse(content.slice(content.indexOf("\n") + 1)) as { scene: { choices: { label: string }[] }; targets: string[] };
 }
 
+/** The last question sent to the fake model: the messages of the chat, and the campaign data in its second. */
+function lastChat(model: Awaited<ReturnType<typeof startFakeModel>>): { messages: { role: string; content: string }[]; data: { scene: { id: string; text: string } } } {
+  const sent = model.requests.filter((request) => request.url.endsWith("/chat/completions")).at(-1);
+  const messages = (sent?.body as { messages: { role: string; content: string }[] }).messages;
+  const content = messages[1]?.content ?? "";
+  return { messages, data: JSON.parse(content.slice(content.indexOf("\n") + 1)) as { scene: { id: string; text: string } } };
+}
+
 const dirty = (window: Page): Promise<unknown> => window.waitForFunction(() => document.title.startsWith("●"));
 const clean = (window: Page): Promise<unknown> => window.waitForFunction(() => !document.title.startsWith("●"));
 
@@ -143,7 +151,7 @@ describe("the assistant view", () => {
       // A second question can then be sent.
       model.answer = { content: JSON.stringify({ reply: "Nothing to change.", changes: [] }) };
       await window.click("#assistant-send");
-      await window.waitForFunction(() => document.getElementById("assistant-reply")?.textContent === "Nothing to change.", undefined, { timeout: 60_000 });
+      await window.waitForFunction(() => document.getElementById("assistant-conversation")?.textContent?.includes("Nothing to change.") === true, undefined, { timeout: 60_000 });
 
       // S25.10: with no server the view names the address, and the campaign works as before.
       await model.stop();
@@ -266,9 +274,174 @@ describe("the assistant view", () => {
       for (const name of names) await window.uncheck(PICK(name));
       model.answer = { content: JSON.stringify({ reply: "It is about a wave.", changes: [] }) };
       await ask("What is this scene about?");
-      await window.waitForFunction(() => document.getElementById("assistant-reply")?.textContent === "It is about a wave.", undefined, { timeout: 60_000 });
+      await window.waitForFunction(() => document.getElementById("assistant-conversation")?.textContent?.includes("It is about a wave.") === true, undefined, { timeout: 60_000 });
       expect(lastContext(model).targets).toEqual([]);
       expect(readFileSync(campaign, "utf8")).toBe(before);
+    } finally {
+      await model.stop();
+      await app.close();
+    }
+  });
+
+  it("keeps the conversation of each scene, refines a proposal in further messages and starts again (S27.1 to S27.8)", { timeout: 900_000 }, async () => {
+    const moon = readHollowMoon() as { campaign: { content: { nodes: Record<string, Node> } }; strings: Record<string, string> };
+    const node = moon.campaign.content.nodes[SCENE];
+    if (node === undefined) throw new Error(`Hollow Moon has no ${SCENE}`);
+    const oldText = moon.strings[node.textKey] ?? "";
+    const propose = (text: string, reply = "Here you are."): { content: string } => ({ content: JSON.stringify({ reply, changes: [{ target: "scene.text", text }] }) });
+    const words = (reply: string): { content: string } => ({ content: JSON.stringify({ reply, changes: [] }) });
+
+    const model = await startFakeModel({ answer: propose("First version.") });
+    const userData = writeFiles({ "settings.json": JSON.stringify({ studioSettings: 1, recentFiles: [], assistant: { address: model.address, model: "fake-model:1b" } }) });
+    const campaign = join(writeFiles({ "moon.campaign.json": JSON.stringify(moon) }), "moon.campaign.json");
+    const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+    delete env["ELECTRON_RUN_AS_NODE"];
+    const app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${userData}`], env, timeout: 60_000 });
+    try {
+      await app.evaluate(({ dialog }, opened) => {
+        dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [opened] })) as typeof dialog.showOpenDialog;
+        dialog.showMessageBoxSync = (() => 0) as typeof dialog.showMessageBoxSync;
+      }, campaign);
+      const window = await app.firstWindow();
+      await window.click("#open");
+      await window.waitForSelector(`#editor section[data-node-id="${SCENE}"]`, { timeout: 60_000 });
+      await window.click(`#editor section[data-node-id="${SCENE}"] h2`);
+      await window.click("#assistant-panel summary");
+      await window.waitForSelector("#assistant-send:enabled", { timeout: 10_000 });
+      const before = readFileSync(campaign, "utf8");
+      const select = async (id: string): Promise<void> => {
+        await window.click(`#editor section[data-node-id="${id}"] h2`);
+      };
+      const ask = async (message: string): Promise<void> => {
+        await window.fill("#assistant-message", message);
+        await window.click("#assistant-send");
+      };
+      const settled = (): Promise<unknown> => window.waitForSelector("#assistant-send:enabled", { timeout: 60_000 });
+      const listed = (): Promise<string[]> => window.$$eval("#assistant-conversation li", (items) => items.map((item) => item.textContent ?? ""));
+      const shownTexts = (): Promise<string> => window.textContent("#assistant-changes").then((text) => text ?? "");
+
+      // S27.1: the first message and its answer are in the second request, before the new message.
+      expect(await window.isDisabled("#assistant-restart")).toBe(true);
+      await ask("Make it tense.");
+      await settled();
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 120_000 });
+      expect(await listed()).toEqual(["You: Make it tense.Assistant: Here you are."]);
+      expect(lastChat(model).messages).toHaveLength(3);
+      expect(await window.textContent("#assistant-proposal-for")).toContain(SCENE);
+      model.answer = words("Nothing more to change.");
+      await ask("Is that all?");
+      await settled();
+      const second = lastChat(model).messages;
+      expect(second.map((message) => message.role)).toEqual(["system", "user", "user", "assistant", "user"]);
+      expect(second[2]?.content).toBe("Make it tense.");
+      expect(JSON.parse(second[3]?.content ?? "{}")).toEqual({ reply: "Here you are.", changes: [{ target: "scene.text", text: "First version." }] });
+      expect(second[4]?.content).toBe("Is that all?");
+
+      // S27.5: an answer in words alone leaves the proposal and its kept texts on screen.
+      expect(await shownTexts()).toContain("First version.");
+      expect(await window.isEnabled("#assistant-accept")).toBe(true);
+      expect(await listed()).toHaveLength(2);
+
+      // S27.1, S27.5: a failed message goes back into the box, is in no later request, and leaves the proposal.
+      model.answer = { status: 500, body: JSON.stringify({ error: { message: "broken" } }) };
+      await ask("This will fail.");
+      await settled();
+      expect(await window.inputValue("#assistant-message")).toBe("This will fail.");
+      expect(await listed()).toHaveLength(2);
+      expect(await shownTexts()).toContain("First version.");
+      await window.fill("#assistant-message", "");
+
+      // S27.4: another scene shows its own messages, and the proposal still names its scene.
+      await select("start");
+      expect(await listed()).toEqual([]);
+      expect(await window.isDisabled("#assistant-restart")).toBe(true);
+      expect(await window.textContent("#assistant-proposal-for")).toContain(SCENE);
+      model.answer = words("Start is a quiet scene.");
+      await ask("What is this?");
+      await settled();
+      expect(lastChat(model).messages.map((message) => message.content)).not.toContain("Make it tense.");
+      expect(await listed()).toEqual(["You: What is this?Assistant: Start is a quiet scene."]);
+      await select(SCENE);
+      expect(await listed()).toHaveLength(2);
+      expect(await shownTexts()).toContain("First version.");
+
+      // S27.4: an answer arriving after another scene was selected joins the scene it was asked about.
+      model.answer = { after: 1500, then: words("Slow answer.") };
+      await ask("Take your time.");
+      await select("start");
+      await settled();
+      expect(await listed()).toEqual(["You: What is this?Assistant: Start is a quiet scene."]);
+      await select(SCENE);
+      expect(await listed()).toHaveLength(3);
+
+      // S27.5, S27.6: a new proposal replaces the old one; accepting while an answer is awaited leaves the new one out of date.
+      model.answer = { after: 1500, then: propose("Second version.") };
+      await ask("Try again.");
+      await window.click("#assistant-accept");
+      await dirty(window);
+      expect(await window.inputValue(TEXT_AT)).toBe("First version.");
+      await settled();
+      expect(await shownTexts()).toContain("Second version.");
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(await window.textContent("#assistant-reason")).toContain("campaign changed");
+      expect(await listed()).toHaveLength(4);
+
+      // S27.6: an exchange stays after the proposal is accepted or discarded and after undo; the next request holds the text as it now stands.
+      await window.click("#assistant-discard");
+      expect(await listed()).toHaveLength(4);
+      model.answer = propose("Third version.");
+      await ask("One more.");
+      await settled();
+      expect(lastChat(model).data.scene.text).toBe("First version.");
+      expect(lastChat(model).messages.filter((message) => message.role === "assistant")).toHaveLength(4);
+      // Each proposal is checked twice on the whole of Hollow Moon, and the checks of the proposal discarded before it run first.
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      await window.click("#assistant-accept");
+      await window.waitForFunction((at) => (document.querySelector(at) as HTMLInputElement | null)?.value === "Third version.", TEXT_AT);
+      expect(await listed()).toHaveLength(5);
+      await menu(app, "undo");
+      await window.waitForFunction((at) => (document.querySelector(at) as HTMLInputElement | null)?.value === "First version.", TEXT_AT, { timeout: 10_000 });
+      expect(await listed()).toHaveLength(5);
+      await menu(app, "undo");
+      await window.waitForFunction(([at, old]) => (document.querySelector(at as string) as HTMLInputElement | null)?.value === old, [TEXT_AT, oldText], { timeout: 10_000 });
+      await clean(window);
+
+      // S27.7: Start again removes this scene's messages and no other's; the next request holds none of them.
+      await window.click("#assistant-restart");
+      expect(await listed()).toEqual([]);
+      expect(await window.isDisabled("#assistant-restart")).toBe(true);
+      await select("start");
+      expect(await listed()).toHaveLength(1);
+      await select(SCENE);
+      model.answer = words("Fresh start.");
+      await ask("Hello again.");
+      await settled();
+      expect(lastChat(model).messages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+      expect(await window.isEnabled("#assistant-restart")).toBe(true);
+
+      // S27.7: while an answer is awaited, Start again is not offered.
+      model.answer = { hang: true };
+      await ask("Anybody?");
+      expect(await window.isDisabled("#assistant-restart")).toBe(true);
+      await window.click("#assistant-cancel");
+      await settled();
+
+      // S27.8: the conversation is in no file; opening a campaign again clears it.
+      expect(readFileSync(campaign, "utf8")).not.toContain("Hello again.");
+      expect(readFileSync(join(userData, "settings.json"), "utf8")).not.toContain("Hello again.");
+      expect(readFileSync(join(userData, "settings.json"), "utf8")).not.toContain("What is this?");
+      expect(readFileSync(campaign, "utf8")).toBe(before);
+      // Opening the same file again is held by the shell, so the window moves to a new story first and then back to the file.
+      await window.click("#new");
+      await window.click("#new-story-create");
+      await window.waitForSelector(`#editor section[data-node-id="${SCENE}"]`, { state: "detached", timeout: 60_000 });
+      await window.click("#open");
+      await window.waitForSelector(`#editor section[data-node-id="${SCENE}"]`, { timeout: 60_000 });
+      await select(SCENE);
+      await window.waitForSelector("#assistant-send:enabled", { timeout: 10_000 });
+      expect(await listed()).toEqual([]);
+      await select("start");
+      expect(await listed()).toEqual([]);
     } finally {
       await model.stop();
       await app.close();

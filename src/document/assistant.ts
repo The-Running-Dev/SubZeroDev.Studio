@@ -34,8 +34,9 @@ interface Node {
 
 /**
  * The request that asks about `sceneId`: the title, that scene, what the model may change (the `chosen` names
- * that `assistantTargets` lists, in its order; none is allowed) and the message always; then the scenes a story edge joins to it, in document order, each if it fits; then the scene's
- * earlier turns, newest first, each if it fits. Too large when the first group alone passes the limit.
+ * that `assistantTargets` lists, in its order; none is allowed) and the message always; then the scene's earlier
+ * turns, newest back, until one does not fit; then the scenes a story edge joins to it, in document order, each if it
+ * fits. Too large when the first group alone passes the limit.
  */
 export function assistantRequest(
   document: PortableCampaign,
@@ -53,25 +54,28 @@ export function assistantRequest(
   };
   if (size(base) > MAX_REQUEST_BYTES) return { ok: false, error: { kind: "too-large" } };
 
+  // The scene's earlier exchanges come first, newest back, and stop at the first that does not fit: the ones sent are
+  // always the latest, with none missing between them. An exchange is sent whole or not at all.
+  const own = turns.filter((candidate) => candidate.sceneId === sceneId);
+  const kept: AssistantTurn[] = [];
+  let request = base;
+  for (const turn of [...own].reverse()) {
+    const next: AssistantRequest = { ...request, turns: [turn, ...kept] };
+    if (size(next) > MAX_REQUEST_BYTES) break;
+    kept.unshift(turn);
+    request = next;
+  }
+  const droppedTurns = own.length - kept.length;
+
+  // Then the scenes a story edge joins to it, in document order, each if it fits.
   const neighbours: AssistantScene[] = [];
   const leftOut: string[] = [];
-  let request = base;
   for (const id of neighbourIds(document, sceneId)) {
     const next: AssistantRequest = { ...request, context: { ...request.context, neighbours: [...neighbours, sceneOf(document, id)] } };
     if (size(next) <= MAX_REQUEST_BYTES) {
       neighbours.push(sceneOf(document, id));
       request = next;
     } else leftOut.push(id);
-  }
-
-  const kept: AssistantTurn[] = [];
-  let droppedTurns = 0;
-  for (const turn of [...turns].reverse().filter((candidate) => candidate.sceneId === sceneId)) {
-    const next: AssistantRequest = { ...request, turns: [turn, ...kept] };
-    if (size(next) <= MAX_REQUEST_BYTES) {
-      kept.unshift(turn);
-      request = next;
-    } else droppedTurns += 1;
   }
   return { ok: true, value: { request, leftOut: { sceneIds: leftOut, turns: droppedTurns } } };
 }

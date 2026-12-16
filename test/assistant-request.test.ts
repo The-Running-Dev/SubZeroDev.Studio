@@ -83,17 +83,69 @@ describe("assistantRequest", () => {
     expect(built.ok).toBe(false);
   });
 
-  it("adds the scene's earlier turns newest first while they fit, and counts the rest", () => {
+  it("S27.1: the later request holds the earlier exchanges of the selected scene, whole and in order, and none of another scene", () => {
     const document = moon();
-    const turn = (n: number, sceneId = "quarry-wave"): AssistantTurn => ({ sceneId, message: `ask ${n} ${"m".repeat(400)}`, answer: { reply: `ok ${n}`, changes: [] } });
-    const turns = [turn(1), turn(2, "elsewhere"), turn(3), turn(4), turn(5), turn(6), turn(7), turn(8)];
+    const turn = (n: number, sceneId = "quarry-wave"): AssistantTurn => ({ sceneId, message: `ask ${n}`, answer: { reply: `ok ${n}`, changes: [{ target: "scene.text", text: `new ${n}` }] } });
+    const built = assistantRequest(document, "quarry-wave", assistantTargets(document, "quarry-wave"), [turn(1), turn(2, "elsewhere"), turn(3)], "now");
+    if (!built.ok) throw new Error("too large");
+    expect(built.value.request.turns).toEqual([turn(1), turn(3)]);
+    expect(built.value.request.message).toBe("now");
+    expect(built.value.leftOut.turns).toBe(0);
+    expect(JSON.stringify(built.value.request)).not.toContain("ask 2");
+  });
+
+  it("S27.2: for every Hollow Moon scene the request holds one earlier exchange with 600 bytes of new text, within the limit", () => {
+    const document = moon();
+    const earlier: AssistantTurn = { sceneId: "", message: "Make this more tense.", answer: { reply: "Here is a tenser scene.", changes: [{ target: "scene.text", text: "t".repeat(600) }] } };
+    let linkedLeftOut = 0;
+    for (const id of Object.keys(nodesOf(document))) {
+      const turn = { ...earlier, sceneId: id };
+      const built = assistantRequest(document, id, assistantTargets(document, id), [turn], "Make it shorter.");
+      if (!built.ok) throw new Error(`${id} is too large`);
+      expect(built.value.request.turns).toEqual([turn]);
+      expect(built.value.leftOut.turns).toBe(0);
+      expect(bytes(built.value.request)).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
+      linkedLeftOut += built.value.leftOut.sceneIds.length;
+    }
+    expect(linkedLeftOut).toBeGreaterThan(0);
+  });
+
+  it("S27.3: exchanges are added newest back until one does not fit: the latest are sent in order, none missing between them, and the rest counted", () => {
+    const document = moon();
+    const turn = (n: number): AssistantTurn => ({ sceneId: "quarry-wave", message: `ask ${n} ${"m".repeat(400)}`, answer: { reply: `ok ${n}`, changes: [] } });
+    const turns = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(turn);
     const built = assistantRequest(document, "quarry-wave", assistantTargets(document, "quarry-wave"), turns, "now");
     if (!built.ok) throw new Error("too large");
     const kept = built.value.request.turns;
-    expect(kept.every((each) => each.sceneId === "quarry-wave")).toBe(true);
-    expect(kept.map((each) => each.answer.reply)).toEqual(["ok 1", "ok 3", "ok 4", "ok 5", "ok 6", "ok 7", "ok 8"].slice(-kept.length));
-    expect(kept.length + built.value.leftOut.turns).toBe(7);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(15);
+    expect(kept).toEqual(turns.slice(-kept.length));
+    expect(built.value.leftOut.turns).toBe(15 - kept.length);
     expect(bytes(built.value.request)).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
+    // Exchanges come before the linked scenes: with this many, the scenes that do not fit are the ones left out.
+    expect(built.value.leftOut.sceneIds.length).toBeGreaterThan(0);
+  });
+
+  it("S27.3: an older, shorter exchange is not sent in place of a newer one that does not fit", () => {
+    const document = moon();
+    const short: AssistantTurn = { sceneId: "quarry-wave", message: "short", answer: { reply: "ok", changes: [] } };
+    const long: AssistantTurn = { sceneId: "quarry-wave", message: "x".repeat(MAX_REQUEST_BYTES), answer: { reply: "ok", changes: [] } };
+    const built = assistantRequest(document, "quarry-wave", assistantTargets(document, "quarry-wave"), [short, long], "now");
+    if (!built.ok) throw new Error("too large");
+    expect(built.value.request.turns).toEqual([]);
+    expect(built.value.leftOut.turns).toBe(2);
+  });
+
+  it("S27.3: linked scenes are added after the exchanges, in document order, each if it fits", () => {
+    const document = moon();
+    const without = assistantRequest(document, "quarry-wave", assistantTargets(document, "quarry-wave"), [], "now");
+    const withOne = assistantRequest(document, "quarry-wave", assistantTargets(document, "quarry-wave"), [{ sceneId: "quarry-wave", message: "a", answer: { reply: "b", changes: [] } }], "now");
+    if (!without.ok || !withOne.ok) throw new Error("too large");
+    const sent = withOne.value.request.context.neighbours.map((scene) => scene.id);
+    const story = graphs(document).find((graph) => graph.kind === "story")!;
+    expect(sent).toEqual(story.nodes.map((node) => node.id).filter((id) => sent.includes(id)));
+    expect(withOne.value.request.turns).toHaveLength(1);
+    expect(new Set([...sent, ...withOne.value.leftOut.sceneIds])).toEqual(new Set([...without.value.request.context.neighbours.map((scene) => scene.id), ...without.value.leftOut.sceneIds]));
   });
 
   it("gives no target to a string the document uses in more than one place", () => {
