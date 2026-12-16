@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { ask, checkAddress, listModels } from "../src/assistant/index.ts";
-import type { AssistantRequest } from "../src/shared/contract.ts";
+import type { AssistantNewScene, AssistantRequest } from "../src/shared/contract.ts";
 import { startFakeModel, type FakeAnswer, type FakeModel } from "./fake-model.ts";
 
 const request: AssistantRequest = {
@@ -280,6 +280,99 @@ describe("ask with a new scene allowed (S28.2, S28.7, S28.8)", () => {
       expect(messages.map((message) => message.role)).toEqual(["system", "user", "user", "assistant", "user"]);
       expect(JSON.parse(messages[3]!.content)).toEqual(earlier.answer);
       expect(messages[4]!.content).toBe("Make the new scene shorter.");
+    }
+  });
+});
+
+describe("ask with variables picked (S29.2, S29.7, S29.8)", () => {
+  const variables = [
+    { name: "gold", label: "Gold", type: "int" as const, min: 0 },
+    { name: "weapon", type: "enum" as const, values: ["sword", "cleaver"] },
+    { name: "cleared_road", type: "bool" as const },
+  ];
+  const withVariables: AssistantRequest = { ...request, context: { ...request.context, places: ["quarry-wave", "road"], variables } };
+  const withPlaces: AssistantRequest = { ...request, context: { ...request.context, places: ["quarry-wave", "road"] } };
+  const scene: AssistantNewScene = { label: "Pay for a drink", effects: [{ variable: "gold", change: "subtract", value: 15 }], text: "You pay.", next: [{ label: "Back", effects: [{ variable: "weapon", change: "set", value: "cleaver" }], goto: "road" }] };
+  const bare = { label: "Search", text: "You look.", next: [{ label: "Back", goto: "road" }] };
+  interface Form {
+    anyOf?: { properties: Record<string, { enum?: unknown[]; type?: string; minimum?: number }> }[];
+    maxItems?: number;
+  }
+  interface Sent {
+    messages: { role: string; content: string }[];
+    response_format: { json_schema: { schema: { properties: { additions: { items: { required: string[]; properties: Record<string, Form> & { next: { items: { required: string[]; properties: Record<string, Form> } } } } } } } } };
+  }
+  const lastBody = (server: FakeModel): Sent => server.requests.at(-1)!.body as Sent;
+
+  it("S29.2: with variables the format allows three effects, in the forms of each variable's type, on the new choice and on each way on; the instructions say to give each once", async () => {
+    const server = await serve({ answer: answerWith({ reply: "Nothing.", changes: [], additions: [] }) });
+    const settings = { address: server.address, model: "m" };
+    await ask(settings, withPlaces, new AbortController().signal);
+    const off = lastBody(server);
+    expect(JSON.stringify(off)).not.toContain("effects");
+    await ask(settings, withVariables, new AbortController().signal);
+    const on = lastBody(server);
+    expect(on.messages[0]!.content.startsWith(off.messages[0]!.content)).toBe(true);
+    expect(on.messages[0]!.content.length).toBeGreaterThan(off.messages[0]!.content.length);
+    expect(on.messages[0]!.content).toMatch(/once/);
+    const addition = on.response_format.json_schema.schema.properties.additions.items;
+    expect(addition.required).toContain("effects");
+    expect(addition.properties["effects"]?.maxItems).toBe(3);
+    expect(addition.properties.next.items.required).toContain("effects");
+    expect(addition.properties.next.items.properties["effects"]?.maxItems).toBe(3);
+    const forms = (addition.properties["effects"] as unknown as { items: { anyOf: unknown } }).items.anyOf as { properties: Record<string, { enum?: unknown[]; type?: string; minimum?: number }> }[];
+    expect(forms).toHaveLength(3);
+    expect(forms[0]!.properties["variable"]!.enum).toEqual(["gold"]);
+    expect(forms[0]!.properties["change"]!.enum).toEqual(["add", "subtract"]);
+    expect(forms[0]!.properties["value"]).toMatchObject({ type: "integer", minimum: 1 });
+    expect(forms[1]!.properties["change"]!.enum).toEqual(["set"]);
+    expect(forms[1]!.properties["value"]!.enum).toEqual(["sword", "cleaver"]);
+    expect(forms[2]!.properties["value"]!.type).toBe("boolean");
+  });
+
+  it("S29.2: an answer with effects is returned with them; with none, or an empty list, the addition has no effects field", async () => {
+    const server = await serve({ answer: answerWith({ reply: "Added.", changes: [], additions: [scene] }) });
+    const settings = { address: server.address, model: "m" };
+    expect(await ask(settings, withVariables, new AbortController().signal)).toEqual({ ok: true, value: { reply: "Added.", changes: [], additions: [scene] } });
+    server.answer = answerWith({ reply: "Added.", changes: [], additions: [{ ...bare, effects: [], next: [{ ...bare.next[0], effects: [] }] }] });
+    expect(await ask(settings, withVariables, new AbortController().signal)).toEqual({ ok: true, value: { reply: "Added.", changes: [], additions: [bare] } });
+  });
+
+  it("S29.7: an effect with none picked, one on a variable not picked, four on a choice, and any wrong form or value, is not used", async () => {
+    const server = await serve();
+    const settings = { address: server.address, model: "m" };
+    const gold = (value: unknown) => ({ variable: "gold", change: "add", value });
+    const cases: [unknown[], AssistantRequest, string][] = [
+      [[gold(1)], withPlaces, "unknown-target"],
+      [[{ variable: "hp", change: "add", value: 1 }], withVariables, "unknown-target"],
+      [[gold(1), gold(1), gold(1), gold(1)], withVariables, "not-in-form"],
+      [[{ variable: "weapon", change: "add", value: 1 }], withVariables, "not-in-form"],
+      [[{ variable: "gold", change: "set", value: 5 }], withVariables, "not-in-form"],
+      [[gold(0)], withVariables, "not-in-form"],
+      [[gold(-5)], withVariables, "not-in-form"],
+      [[gold(2.5)], withVariables, "not-in-form"],
+      [[gold(1e21)], withVariables, "not-in-form"],
+      [[gold("15")], withVariables, "not-in-form"],
+      [[{ variable: "weapon", change: "set", value: "banana" }], withVariables, "not-in-form"],
+      [[{ variable: "cleared_road", change: "set", value: "true" }], withVariables, "not-in-form"],
+    ];
+    for (const [effects, asked, reason] of cases) {
+      for (const where of ["own", "way"]) {
+        const addition = where === "own" ? { ...bare, effects } : { ...bare, next: [{ ...bare.next[0], effects }] };
+        server.answer = answerWith({ reply: "x", changes: [], additions: [addition] });
+        expect(await ask(settings, asked, new AbortController().signal), `${where} ${JSON.stringify(effects)}`).toEqual({ ok: false, error: { kind: "bad-answer", reason } });
+      }
+    }
+  });
+
+  it("S29.8: an earlier answer with effects is sent whole in the chat, whether or not this request picks variables", async () => {
+    const server = await serve({ answer: answerWith({ reply: "Shorter.", changes: [], additions: [scene] }) });
+    const settings = { address: server.address, model: "m" };
+    const earlier = { sceneId: "quarry-wave", message: "Add a scene.", answer: { reply: "Added.", changes: [], additions: [scene] } };
+    for (const asked of [withVariables, withPlaces]) {
+      await ask(settings, { ...asked, turns: [earlier], message: "Make it cost 20." }, new AbortController().signal);
+      const { messages } = lastBody(server);
+      expect(JSON.parse(messages[3]!.content)).toEqual(earlier.answer);
     }
   });
 });

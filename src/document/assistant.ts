@@ -1,6 +1,6 @@
 // The assistant's two pure steps: the request for one scene, built from the document, and the edit an
 // answer's changes make. Nothing here sends anything; the main process does that (invariants 30-33).
-import type { AssistantNewScene, AssistantReply, AssistantRequest, AssistantScene, AssistantTurn, Edit, PortableCampaign, Result } from "../shared/contract.js";
+import type { AssistantEffect, AssistantNewScene, AssistantReply, AssistantRequest, AssistantScene, AssistantTurn, AssistantVariable, Edit, PortableCampaign, Result } from "../shared/contract.js";
 import { graphs, NODES_POINTER } from "./graph.js";
 import { setText } from "./index.js";
 import { applyOperations, escapeToken, type StoredOperation } from "./patch.js";
@@ -8,6 +8,10 @@ import { addChoice, addScene, newSceneId } from "./story.js";
 
 /** The most bytes of JSON one request holds (invariant 33). */
 export const MAX_REQUEST_BYTES = 6000;
+
+/** The most variables the author picks for a new scene, and the most effects one choice of it has (invariant 38). */
+export const MAX_VARIABLES = 4;
+export const MAX_EFFECTS = 3;
 
 export interface BuiltRequest {
   readonly request: AssistantRequest;
@@ -49,7 +53,9 @@ interface Node {
  * turns, newest back, until one does not fit; then the scenes a story edge joins to it, in document order, each if it
  * fits. Too large when the first group alone passes the limit. With `newScene` and a selected scene that is a choice
  * scene, the request lists `places`: the selected scene, then each linked choice scene or ending that fits, which is
- * listed and sent together (invariant 37).
+ * listed and sent together (invariant 37). With `places`, the `variables` named (the first MAX_VARIABLES the document
+ * declares in a form `assistantVariables` lists) are listed in the request's context; the first group, now with them,
+ * is too large when it passes the limit (invariant 38).
  */
 export function assistantRequest(
   document: PortableCampaign,
@@ -58,12 +64,14 @@ export function assistantRequest(
   turns: readonly AssistantTurn[],
   message: string,
   newScene = false,
+  variables: readonly string[] = [],
 ): Result<BuiltRequest, { readonly kind: "too-large" }> {
   const scene = sceneOf(document, sceneId);
   const allowed = newScene && canAddScene(document, sceneId);
+  const picked = allowed ? assistantVariables(document).filter((variable) => variables.includes(variable.name)).slice(0, MAX_VARIABLES) : [];
   const title = (document as { readonly catalog?: { readonly title?: unknown } }).catalog?.title;
   const base: AssistantRequest = {
-    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name).filter((name) => chosen.includes(name)), neighbours: [], ...(allowed ? { places: [sceneId] } : {}) },
+    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name).filter((name) => chosen.includes(name)), neighbours: [], ...(allowed ? { places: [sceneId] } : {}), ...(picked.length > 0 ? { variables: picked } : {}) },
     turns: [],
     message,
   };
@@ -100,6 +108,27 @@ export function assistantRequest(
   return { ok: true, value: { request, leftOut: { sceneIds: leftOut, turns: droppedTurns } } };
 }
 
+/**
+ * The variables the document declares that the assistant may be given, in document order: a `bool`, an `int` with
+ * its bounds where declared, or an `enum` with its values. Each has its label if it has one. An `enum` without values
+ * and any other type are left out.
+ */
+export function assistantVariables(document: PortableCampaign): readonly AssistantVariable[] {
+  const declared = (document.campaign.content as { readonly variables?: unknown }).variables;
+  if (typeof declared !== "object" || declared === null) return [];
+  const found: AssistantVariable[] = [];
+  for (const [name, raw] of Object.entries(declared)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const one = raw as { readonly type?: unknown; readonly labelKey?: unknown; readonly values?: unknown; readonly min?: unknown; readonly max?: unknown };
+    const label = typeof one.labelKey === "string" && Object.hasOwn(document.strings, one.labelKey) ? document.strings[one.labelKey] : undefined;
+    const named = label !== undefined && label.trim() !== "" ? { label } : {};
+    if (one.type === "bool") found.push({ name, ...named, type: "bool" });
+    else if (one.type === "int") found.push({ name, ...named, type: "int", ...(typeof one.min === "number" && Number.isFinite(one.min) ? { min: one.min } : {}), ...(typeof one.max === "number" && Number.isFinite(one.max) ? { max: one.max } : {}) });
+    else if (one.type === "enum" && Array.isArray(one.values) && one.values.length > 0 && one.values.every((value) => typeof value === "string")) found.push({ name, ...named, type: "enum", values: one.values as string[] });
+  }
+  return found;
+}
+
 /** Whether a new scene may be added from `sceneId`: it is a choice scene, which has a list of choices to add one to. */
 export function canAddScene(document: PortableCampaign, sceneId: string): boolean {
   return nodeOf(document, sceneId)?.kind === "choice";
@@ -124,6 +153,11 @@ export function proposalOf(document: PortableCampaign, sceneId: string, changes:
     if (before !== change.text) texts.push({ target: change.target, at, before, after: change.text });
   }
   if (addition !== undefined && !wellFormed(document, sceneId, addition)) return null;
+  // Invariant 38: each effect of the new choice and of each way on, in the engine's form, or no proposal at all.
+  const declared = assistantVariables(document);
+  const ownEffects = addition === undefined ? [] : engineEffects(declared, addition.effects);
+  const wayEffects = addition === undefined ? [] : addition.next.map((next) => engineEffects(declared, next.effects));
+  if (ownEffects === null || wayEffects.some((effects) => effects === null)) return null;
   if (texts.length === 0 && addition === undefined) return null;
 
   let working = document;
@@ -144,15 +178,49 @@ export function proposalOf(document: PortableCampaign, sceneId: string, changes:
     if (!run(addScene(working, made)) || !run(setText(working, `${base}/textKey`, addition.text))) return null;
     for (const [index, next] of addition.next.entries()) {
       if (!run(addChoice(working, made, next.goto)) || !run(setText(working, `${base}/choices/${index}/labelKey`, next.label))) return null;
+      if (!run(withEffects(`${base}/choices/${index}`, wayEffects[index] ?? []))) return null;
     }
     const from = `${NODES_POINTER}/${escapeToken(sceneId)}`;
     const index = (nodeOf(working, sceneId)?.choices ?? []).length;
     const choice = addChoice(working, sceneId, made);
     const choiceId = (choice.operations[0] as { readonly value?: { readonly id?: unknown } }).value?.id;
-    if (typeof choiceId !== "string" || !run(choice) || !run(setText(working, `${from}/choices/${index}/labelKey`, addition.label))) return null;
+    if (typeof choiceId !== "string" || !run(choice) || !run(setText(working, `${from}/choices/${index}/labelKey`, addition.label)) || !run(withEffects(`${from}/choices/${index}`, ownEffects ?? []))) return null;
     added = { ...addition, sceneId: made, choiceId };
   }
   return { edit: { label: `Apply the assistant's changes to ${sceneId}`, operations }, texts, added };
+}
+
+type EngineEffect = { readonly op: "increment" | "decrement"; readonly var: string; readonly by: number } | { readonly op: "set"; readonly var: string; readonly value: boolean | string };
+
+/** The edit that gives the choice at `at` its effects: nothing to do when it has none, so no `effects` field is made. */
+function withEffects(at: string, effects: readonly EngineEffect[]): Edit {
+  return { label: "Set effects", operations: effects.length === 0 ? [] : [{ op: "add", path: `${at}/effects`, value: effects }] };
+}
+
+/**
+ * Invariant 38's form for the effects of one choice, as the engine writes them, in order: none when `effects` is left
+ * out or empty; null when it is not a list of at most MAX_EFFECTS, or an effect names a variable the document does not
+ * declare in a form `assistantVariables` lists, adds to or subtracts from anything but an `int` or by anything but a
+ * whole number from 1 up that is safe to add, or sets anything but a `bool` to true or false or an `enum` to one of its values.
+ */
+function engineEffects(declared: readonly AssistantVariable[], effects: readonly AssistantEffect[] | undefined): EngineEffect[] | null {
+  if (effects === undefined) return [];
+  if (!Array.isArray(effects) || effects.length > MAX_EFFECTS) return null;
+  const made: EngineEffect[] = [];
+  for (const effect of effects) {
+    if (typeof effect !== "object" || effect === null) return null;
+    const variable = declared.find((candidate) => candidate.name === effect.variable);
+    if (variable === undefined) return null;
+    if (effect.change === "add" || effect.change === "subtract") {
+      if (variable.type !== "int" || typeof effect.value !== "number" || !Number.isSafeInteger(effect.value) || effect.value < 1) return null;
+      made.push({ op: effect.change === "add" ? "increment" : "decrement", var: variable.name, by: effect.value });
+    } else if (effect.change === "set") {
+      if (variable.type === "bool" && typeof effect.value === "boolean") made.push({ op: "set", var: variable.name, value: effect.value });
+      else if (variable.type === "enum" && typeof effect.value === "string" && variable.values?.includes(effect.value) === true) made.push({ op: "set", var: variable.name, value: effect.value });
+      else return null;
+    } else return null;
+  }
+  return made;
 }
 
 /** Invariant 37's form for a scene to add from `sceneId`: its texts and labels hold something, it has one to three choices, each to a scene of the document. */

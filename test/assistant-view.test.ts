@@ -1,7 +1,7 @@
 // S25.6's rules for when Accept is offered, without a window.
 import { describe, expect, it } from "vitest";
-import type { AssistantTurn, Finding } from "../src/shared/contract.ts";
-import { defaultChosen, exchangesOf, leftOutText, newErrors, newSceneLines, onlyScenes, settle, whyNotAccepted, withoutScene } from "../src/ui/assistant.ts";
+import type { AssistantEffect, AssistantNewScene, AssistantTurn, Finding } from "../src/shared/contract.ts";
+import { defaultChosen, effectKey, exchangesOf, leftOutText, newErrors, newSceneLines, newSceneParts, onlyScenes, settle, whyNotAccepted, withoutLeft, withoutScene } from "../src/ui/assistant.ts";
 
 const finding = (severity: Finding["severity"], code: string, pointer: string, message = code): Finding => ({ stage: "schema", severity, code, message, location: { pointer } as Finding["location"] });
 
@@ -95,5 +95,63 @@ describe("a new scene in the view (S28.4, S28.6)", () => {
 
   it("S28.6: with nothing kept, Accept is not offered and the reason says to keep a text or the scene", () => {
     expect(whyNotAccepted(3, 3, "none")).toMatch(/Keep at least one/);
+  });
+});
+
+describe("a new scene's effects in the view (S29.4, S29.6)", () => {
+  const variables = [
+    { name: "gold", label: "Gold", type: "int" as const, min: 0 },
+    { name: "item_potion", label: "Red draught", type: "int" as const, min: 0 },
+    { name: "weapon", type: "enum" as const, values: ["sword", "cleaver"] },
+  ];
+  const draft = (own: AssistantEffect[], way: AssistantEffect[] = []): AssistantNewScene => ({
+    label: "Buy a drink",
+    effects: own,
+    text: "You sit.",
+    next: [{ label: "Leave", effects: way, goto: "road" }],
+  });
+  const gold = (change: "add" | "subtract", value: number): AssistantEffect => ({ variable: "gold", change, value });
+  const potion: AssistantEffect = { variable: "item_potion", change: "add", value: 1 };
+
+  it("S29.4: shows each effect under its choice by label and amount, warns beside a subtraction, and no longer says it sets no variables", () => {
+    const lines = newSceneLines(draft([gold("subtract", 15), potion]), "scene", variables);
+    const text = lines.join("\n");
+    expect(text).toContain("Subtract 15 from Gold. A player with less than 15 Gold can still choose this.");
+    expect(text).toContain("Add 1 to Red draught");
+    expect(text).not.toContain("sets no variables");
+    expect(lines.indexOf("New choice: Buy a drink (goes to the new scene scene)")).toBeLessThan(lines.findIndex((line) => line.includes("Subtract 15")));
+    expect(lines.findIndex((line) => line.includes("Add 1 to Red"))).toBeLessThan(lines.findIndex((line) => line.startsWith("Text:")));
+  });
+
+  it("S29.4: warns of a repeat only for the same add or subtract amount on the kept effects, never for a repeated set", () => {
+    const twice = newSceneLines(draft([gold("add", 5)], [gold("add", 5)]), "scene", variables).join("\n");
+    expect(twice).toContain("This comes twice: Add 5 to Gold");
+    expect(newSceneLines(draft([gold("add", 5)], [gold("add", 6)]), "scene", variables).join("\n")).not.toContain("This comes");
+    expect(newSceneLines(draft([gold("add", 5)], [gold("subtract", 5)]), "scene", variables).join("\n")).not.toContain("This comes");
+    const set: AssistantEffect = { variable: "weapon", change: "set", value: "cleaver" };
+    expect(newSceneLines(draft([set], [set]), "scene", variables).join("\n")).not.toContain("This comes");
+    // A repeat counts only the effects kept.
+    const left = new Set([effectKey("new", 0)]);
+    expect(newSceneLines(draft([gold("add", 5)], [gold("add", 5)]), "scene", variables, left).join("\n")).not.toContain("This comes");
+  });
+
+  it("a repeat on the one choice names that choice once", () => {
+    const text = newSceneLines(draft([gold("add", 5), gold("add", 5)]), "scene", variables).join("\n");
+    expect(text).toContain("This comes twice: Add 5 to Gold (on the new choice).");
+  });
+
+  it("S29.6: an effect left out is marked and not counted; with all left out it says the scene sets no variables", () => {
+    const scene = draft([gold("subtract", 15), potion]);
+    const left = new Set([effectKey("new", 0)]);
+    const parts = newSceneParts(scene, "scene", variables, left);
+    expect(parts.filter((part) => part.effect !== undefined).map((part) => [part.effect, part.left])).toEqual([
+      ["new.0", true],
+      ["new.1", false],
+    ]);
+    expect(parts.map((part) => part.text).join("\n")).not.toContain("can still choose this");
+    expect(withoutLeft(scene, left).effects).toEqual([potion]);
+    const all = new Set([effectKey("new", 0), effectKey("new", 1)]);
+    expect(withoutLeft(scene, all)).not.toHaveProperty("effects");
+    expect(newSceneLines(scene, "scene", variables, all).join("\n")).toContain("sets no variables");
   });
 });

@@ -657,7 +657,7 @@ where a choice goes, removing scenes or choices, variables, requirements and eff
 new scene before accepting it, editing a suggestion before accepting it, simulations and worlds.
 
 ## S29 — Let a drafted scene change variables
-Status: todo
+Status: done
 Delivers: An author asks for a scene that matters to the game ("let the player buy a potion for 15 gold"), says which
           of the campaign's variables it may change, and gets a drafted scene whose choices really take the gold and
           give the potion.
