@@ -731,4 +731,197 @@ describe("the assistant view", () => {
       await app.close();
     }
   });
+
+  it("offers one new ending in place of a new scene, shows it with its outcome, accepts it as one step, and lists every ending's outcome (S30.1, S30.4 to S30.6, S30.8, S30.9)", { timeout: 900_000 }, async () => {
+    const moon = readHollowMoon() as { campaign: { content: { nodes: Record<string, Node> } }; strings: Record<string, string> };
+    const nextAt = `#editor [data-at="/campaign/content/nodes/town/choices/27/labelKey"]`;
+    const ending = { label: "Rest by the fire", text: "You sit by the fire, and the war goes on without you.", outcome: "neutral" };
+    const answered = (...additions: unknown[]): { content: string } => ({ content: JSON.stringify({ reply: "Here is an ending.", changes: [], additions }) });
+    const TOGGLE = "#assistant-new-scene";
+    const ENDING = "#assistant-new-ending";
+    const OUTCOME = (id: string): string => `#editor section[data-node-id="${id}"] select[data-outcome-for="${id}"]`;
+    const model = await startFakeModel({ answer: answered(ending) });
+    const userData = writeFiles({ "settings.json": JSON.stringify({ studioSettings: 1, recentFiles: [], assistant: { address: model.address, model: "fake-model:1b" } }) });
+    const campaign = join(writeFiles({ "moon.campaign.json": JSON.stringify(moon) }), "moon.campaign.json");
+    const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+    delete env["ELECTRON_RUN_AS_NODE"];
+    const app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${userData}`], env, timeout: 60_000 });
+    try {
+      await app.evaluate(({ dialog }, opened) => {
+        dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [opened] })) as typeof dialog.showOpenDialog;
+        dialog.showMessageBoxSync = (() => 0) as typeof dialog.showMessageBoxSync;
+      }, campaign);
+      const window = await app.firstWindow();
+      await window.click("#open");
+      await window.waitForSelector(`#editor section[data-node-id="town"]`, { timeout: 60_000 });
+      const select = async (id: string): Promise<void> => {
+        await window.click(`#editor section[data-node-id="${id}"] h2`);
+      };
+      const chats = (): number => model.requests.filter((request) => request.url.endsWith("/chat/completions")).length;
+      const ask = async (message: string): Promise<void> => {
+        const before = chats();
+        await window.fill("#assistant-message", message);
+        await window.click("#assistant-send");
+        while (chats() === before) await new Promise((resolve) => setTimeout(resolve, 50));
+        await window.waitForSelector("#assistant-send:enabled", { timeout: 60_000 });
+      };
+      const shown = (): Promise<string> => window.textContent("#assistant-changes").then((text) => text ?? "");
+      const sentBody = (): { messages: { role: string; content: string }[]; response_format: unknown } => model.requests.filter((request) => request.url.endsWith("/chat/completions")).at(-1)!.body as { messages: { role: string; content: string }[]; response_format: unknown };
+      const sentData = (): { places?: string[]; variables?: unknown; newEnding?: boolean } => {
+        const content = sentBody().messages[1]?.content ?? "";
+        return JSON.parse(content.slice(content.indexOf("\n") + 1)) as { places?: string[]; variables?: unknown; newEnding?: boolean };
+      };
+      const none = `could not be used`;
+      await select("town");
+      await window.click("#assistant-panel summary");
+      await window.waitForSelector("#assistant-send:enabled", { timeout: 10_000 });
+      const before = readFileSync(campaign, "utf8");
+
+      // S30.1: offered beside the new scene, both off; not for a branch or an ending; each turns the other off.
+      expect(await window.isVisible(ENDING)).toBe(true);
+      expect(await window.isChecked(ENDING)).toBe(false);
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+      expect(await window.textContent("#assistant-ask")).toContain("Add one new ending");
+      await select("road-arrive");
+      expect(await window.isVisible(ENDING)).toBe(false);
+      await select("fallen");
+      expect(await window.isVisible(ENDING)).toBe(false);
+      await select("town");
+      await window.check(TOGGLE);
+      await window.check(`#assistant-variable-list input[data-variable="gold"]`);
+      await window.check(ENDING);
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+      expect(await window.isVisible("#assistant-variables")).toBe(false);
+      await window.check(TOGGLE);
+      expect(await window.isChecked(ENDING)).toBe(false);
+      expect(await window.$$eval("#assistant-variable-list input:checked", (boxes: HTMLElement[]) => boxes.length)).toBe(0);
+      await window.check(ENDING);
+
+      // S30.2: with it on, the request says so and lists no places or variables.
+      await ask("Let the player settle down with the blacksmith's widow and leave the war to others.");
+      expect(sentData().newEnding).toBe(true);
+      expect(sentData().places).toBeUndefined();
+      expect(sentData().variables).toBeUndefined();
+      expect(JSON.stringify(sentBody().response_format)).toContain("outcome");
+
+      // S30.4: the proposal shows the label, the text and the outcome, and changes nothing.
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      const proposal = await shown();
+      expect(proposal).toContain(ending.label);
+      expect(proposal).toContain(ending.text);
+      expect(proposal).toContain("neutral");
+      expect(await window.title()).not.toMatch(/^●/);
+      expect(readFileSync(campaign, "utf8")).toBe(before);
+      const line = await window.$$eval("#assistant-conversation li", (items) => items.map((item) => item.textContent ?? "").at(-1) ?? "");
+      expect(line).toContain(ending.text);
+      expect(line).toContain("neutral");
+
+      // S30.8: the next message, with the option still on, sends the whole earlier answer, and the new answer replaces the proposal.
+      expect(await window.isChecked(ENDING)).toBe(true);
+      model.answer = answered({ ...ending, text: "A shorter ending.", outcome: "win" });
+      await ask("Make the ending shorter.");
+      const sent = sentBody().messages;
+      const earlier = sent.filter((message) => message.role === "assistant").at(-1);
+      expect(JSON.parse(earlier?.content ?? "{}")).toEqual({ reply: "Here is an ending.", changes: [], additions: [ending] });
+      expect(sent.at(-1)?.content).toBe("Make the ending shorter.");
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      expect(await shown()).toContain("A shorter ending.");
+      expect(await shown()).not.toContain(ending.text);
+      expect(await shown()).toContain("win");
+
+      // S30.6: either can be left out, and with both out Accept is not offered and the view says why.
+      model.answer = { content: JSON.stringify({ reply: "Both.", changes: [{ target: "scene.text", text: "A quieter town." }], additions: [ending] }) };
+      await ask("Both, please.");
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      expect(await window.$$eval("#assistant-changes input[data-keep]", (boxes: HTMLInputElement[]) => boxes.filter((box) => box.checked).length)).toBe(2);
+      await window.uncheck(KEEP("new-ending"));
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      await window.uncheck(KEEP("scene.text"));
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(await window.textContent("#assistant-reason")).toContain("Keep at least one");
+      // With only the ending kept, Accept makes only the ending; with only the text kept, only the text.
+      const both = { content: JSON.stringify({ reply: "Both.", changes: [{ target: "scene.text", text: "A quieter town." }], additions: [ending] }) };
+      const townBefore = await window.inputValue(`#editor [data-at="/campaign/content/nodes/town/textKey"]`);
+      await window.check(KEEP("new-ending"));
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      await window.click("#assistant-accept");
+      await dirty(window);
+      await window.waitForSelector(`#editor section[data-node-id="ending"]`, { timeout: 30_000 });
+      expect(await window.inputValue(`#editor [data-at="/campaign/content/nodes/town/textKey"]`)).toBe(townBefore);
+      await menu(app, "undo");
+      await window.waitForSelector(`#editor section[data-node-id="ending"]`, { state: "detached", timeout: 30_000 });
+      await clean(window);
+      model.answer = both;
+      await window.check(ENDING);
+      await ask("Both, again.");
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      await window.uncheck(KEEP("new-ending"));
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      await window.click("#assistant-accept");
+      await dirty(window);
+      await window.waitForFunction((value) => (document.querySelector('#editor [data-at="/campaign/content/nodes/town/textKey"]') as HTMLInputElement).value === value, "A quieter town.", { timeout: 30_000 });
+      expect(await window.$(`#editor section[data-node-id="ending"]`)).toBeNull();
+      await menu(app, "undo");
+      await clean(window);
+      expect(await window.inputValue(`#editor [data-at="/campaign/content/nodes/town/textKey"]`)).toBe(townBefore);
+      await window.check(ENDING);
+      await ask("Both, once more.");
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      await window.check(KEEP("scene.text"));
+      await window.check(KEEP("new-ending"));
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+
+      // S30.5: Accept is one step: a 28th choice to a new ending, shown in the editor with its outcome; the option goes off; one undo gives it all back.
+      await window.click("#assistant-accept");
+      await dirty(window);
+      await window.waitForSelector(`#editor section[data-node-id="ending"]`, { timeout: 30_000 });
+      expect(await window.inputValue(nextAt)).toBe(ending.label);
+      expect(await window.inputValue(`#editor [data-at="/campaign/content/nodes/town/textKey"]`)).toBe("A quieter town.");
+      expect(await window.inputValue(`#editor [data-at="/campaign/content/nodes/ending/textKey"]`)).toBe(ending.text);
+      expect(await window.inputValue(OUTCOME("ending"))).toBe("neutral");
+      expect(await window.isChecked(ENDING)).toBe(false);
+      expect(await window.isVisible(ENDING)).toBe(true);
+      await menu(app, "undo");
+      await window.waitForSelector(`#editor section[data-node-id="ending"]`, { state: "detached", timeout: 30_000 });
+      await clean(window);
+      expect(await window.$(nextAt)).toBeNull();
+
+      // S30.1: turned on, it is off again after another scene is selected and then town again.
+      await window.check(ENDING);
+      await select("start");
+      await select("town");
+      expect(await window.isChecked(ENDING)).toBe(false);
+
+      // S30.7: a scene where an ending was asked for proposes nothing and says so.
+      await window.check(ENDING);
+      model.answer = answered({ label: "Search the well", text: "You lower the bucket.", next: [{ label: "Back", goto: "town" }] });
+      await ask("A scene instead.");
+      await window.waitForFunction((text) => document.getElementById("assistant-status")?.textContent?.includes(text) === true, none, { timeout: 120_000 });
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(readFileSync(campaign, "utf8")).toBe(before);
+
+      // S30.8: with the option off, the earlier answers are still sent whole.
+      await window.uncheck(ENDING);
+      model.answer = { content: JSON.stringify({ reply: "Only words.", changes: [] }) };
+      await ask("Just talk.");
+      expect(sentData().newEnding).toBeUndefined();
+      expect(sentBody().messages.some((message) => message.role === "assistant" && message.content.includes("A shorter ending."))).toBe(true);
+
+      // S30.9: every ending has an outcome list, and no other scene has one; setting it is one undo step.
+      expect(await window.inputValue(OUTCOME("fallen"))).toBe("loss");
+      expect(await window.inputValue(OUTCOME("beacon-lit"))).toBe("win");
+      expect(await window.$(`#editor section[data-node-id="town"] select[data-outcome-for]`)).toBeNull();
+      expect(await window.$(`#editor section[data-node-id="road-arrive"] select[data-outcome-for]`)).toBeNull();
+      expect(await window.$$eval("#editor select[data-outcome-for]", (lists) => lists.every((list) => ["win", "loss", "neutral"].every((value) => Array.from((list as HTMLSelectElement).options).some((option) => option.value === value))))).toBe(true);
+      await window.selectOption(OUTCOME("fallen"), "win");
+      await dirty(window);
+      expect(await window.inputValue(OUTCOME("fallen"))).toBe("win");
+      await menu(app, "undo");
+      await clean(window);
+      expect(await window.inputValue(OUTCOME("fallen"))).toBe("loss");
+    } finally {
+      await model.stop();
+      await app.close();
+    }
+  });
 });

@@ -357,7 +357,12 @@ export interface AssistantContext {
   readonly places?: readonly string[];
   /** The variables the author picked for a new scene's choices to change: one to four. Absent without `places` or with none picked (invariant 38). */
   readonly variables?: readonly AssistantVariable[];
+  /** True when the author allowed one new ending. Never with `places` or `variables` (invariant 39). */
+  readonly newEnding?: true;
 }
+
+/** How an ending counts for the player: the three the engine knows. */
+export type EndingOutcome = "win" | "loss" | "neutral";
 
 /** A variable of the campaign as the model sees it: its name, its label if it has one, its type, and what bounds it. */
 export interface AssistantVariable {
@@ -387,11 +392,18 @@ export interface AssistantNewScene {
   readonly next: readonly { readonly label: string; readonly effects?: readonly AssistantEffect[]; readonly goto: string }[];
 }
 
+/** An ending the assistant drafts: the label of the choice that leads to it, its text, and how it counts. It has no choices and no effects. */
+export interface AssistantNewEnding {
+  readonly label: string;
+  readonly text: string;
+  readonly outcome: EndingOutcome;
+}
+
 export interface AssistantReply {
   readonly reply: string;
   readonly changes: readonly { readonly target: string; readonly text: string }[];
-  /** At most one, and only when the request listed `places`. */
-  readonly additions?: readonly AssistantNewScene[];
+  /** At most one: a scene only when the request listed `places`, an ending only when it had `newEnding`. */
+  readonly additions?: readonly (AssistantNewScene | AssistantNewEnding)[];
 }
 
 export interface AssistantTurn {

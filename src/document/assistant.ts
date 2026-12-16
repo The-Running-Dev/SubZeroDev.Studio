@@ -1,10 +1,10 @@
 // The assistant's two pure steps: the request for one scene, built from the document, and the edit an
 // answer's changes make. Nothing here sends anything; the main process does that (invariants 30-33).
-import type { AssistantEffect, AssistantNewScene, AssistantReply, AssistantRequest, AssistantScene, AssistantTurn, AssistantVariable, Edit, PortableCampaign, Result } from "../shared/contract.js";
+import type { AssistantEffect, AssistantNewEnding, AssistantNewScene, AssistantReply, AssistantRequest, AssistantScene, AssistantTurn, AssistantVariable, Edit, PortableCampaign, Result } from "../shared/contract.js";
 import { graphs, NODES_POINTER } from "./graph.js";
 import { setText } from "./index.js";
 import { applyOperations, escapeToken, type StoredOperation } from "./patch.js";
-import { addChoice, addScene, newSceneId } from "./story.js";
+import { addChoice, addEnding, addScene, newEndingId, newSceneId } from "./story.js";
 
 /** The most bytes of JSON one request holds (invariant 33). */
 export const MAX_REQUEST_BYTES = 6000;
@@ -34,11 +34,22 @@ export interface ProposedScene extends AssistantNewScene {
   readonly choiceId: string;
 }
 
+/** The ending a proposal adds: what the model drafted, the id Studio allocated for it (its node id and its `endingId`), and the id of the choice that goes to it. */
+export interface ProposedEnding extends AssistantNewEnding {
+  readonly sceneId: string;
+  readonly choiceId: string;
+}
+
 export interface Proposal {
   readonly edit: Edit;
   readonly texts: readonly ProposedText[];
-  /** Null when the answer adds no scene. */
-  readonly added: ProposedScene | null;
+  /** Null when the answer adds no scene and no ending. */
+  readonly added: ProposedScene | ProposedEnding | null;
+}
+
+/** Whether an addition is an ending: it has an `outcome`, which no scene has (invariant 39). */
+export function isEnding(addition: AssistantNewScene | AssistantNewEnding): addition is AssistantNewEnding {
+  return Object.hasOwn(addition, "outcome");
 }
 
 interface Node {
@@ -51,7 +62,9 @@ interface Node {
  * The request that asks about `sceneId`: the title, that scene, what the model may change (the `chosen` names
  * that `assistantTargets` lists, in its order; none is allowed) and the message always; then the scene's earlier
  * turns, newest back, until one does not fit; then the scenes a story edge joins to it, in document order, each if it
- * fits. Too large when the first group alone passes the limit. With `newScene` and a selected scene that is a choice
+ * fits. Too large when the first group alone passes the limit. With `adding` "ending" and a selected scene that is a choice
+ * scene, the context says `newEnding` and lists no `places` or `variables` (invariant 39); where it is not one, the request is the
+ * one built without `adding`. With `adding` "scene" and a selected scene that is a choice
  * scene, the request lists `places`: the selected scene, then each linked choice scene or ending that fits, which is
  * listed and sent together (invariant 37). With `places`, the `variables` named (the first MAX_VARIABLES the document
  * declares in a form `assistantVariables` lists) are listed in the request's context; the first group, now with them,
@@ -63,15 +76,16 @@ export function assistantRequest(
   chosen: readonly string[],
   turns: readonly AssistantTurn[],
   message: string,
-  newScene = false,
+  adding?: "scene" | "ending",
   variables: readonly string[] = [],
 ): Result<BuiltRequest, { readonly kind: "too-large" }> {
   const scene = sceneOf(document, sceneId);
-  const allowed = newScene && canAddScene(document, sceneId);
+  const allowed = adding === "scene" && canAddScene(document, sceneId);
+  const ending = adding === "ending" && canAddScene(document, sceneId);
   const picked = allowed ? assistantVariables(document).filter((variable) => variables.includes(variable.name)).slice(0, MAX_VARIABLES) : [];
   const title = (document as { readonly catalog?: { readonly title?: unknown } }).catalog?.title;
   const base: AssistantRequest = {
-    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name).filter((name) => chosen.includes(name)), neighbours: [], ...(allowed ? { places: [sceneId] } : {}), ...(picked.length > 0 ? { variables: picked } : {}) },
+    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name).filter((name) => chosen.includes(name)), neighbours: [], ...(allowed ? { places: [sceneId] } : {}), ...(ending ? { newEnding: true as const } : {}), ...(picked.length > 0 ? { variables: picked } : {}) },
     turns: [],
     message,
   };
@@ -141,7 +155,9 @@ export function canAddScene(document: PortableCampaign, sceneId: string): boolea
  * scene is not a choice scene, a text or label is blank, it has no choice or more than three, or a choice goes to
  * a scene the document does not have. Each step of the edit is computed against the document as the one before leaves it.
  */
-export function proposalOf(document: PortableCampaign, sceneId: string, changes: AssistantReply["changes"], addition?: AssistantNewScene): Proposal | null {
+export function proposalOf(document: PortableCampaign, sceneId: string, changes: AssistantReply["changes"], addition?: AssistantNewScene | AssistantNewEnding): Proposal | null {
+  const newEnding = addition !== undefined && isEnding(addition) ? addition : undefined;
+  const newScene = addition !== undefined && newEnding === undefined ? (addition as AssistantNewScene) : undefined;
   const targets = new Map(targetsOf(document, sceneId).map((target) => [target.name, target.at]));
   const named = new Set<string>();
   const texts: ProposedText[] = [];
@@ -152,11 +168,12 @@ export function proposalOf(document: PortableCampaign, sceneId: string, changes:
     const before = textOf(document, at);
     if (before !== change.text) texts.push({ target: change.target, at, before, after: change.text });
   }
-  if (addition !== undefined && !wellFormed(document, sceneId, addition)) return null;
+  if (newScene !== undefined && !wellFormed(document, sceneId, newScene)) return null;
+  if (newEnding !== undefined && !wellFormedEnding(document, sceneId, newEnding)) return null;
   // Invariant 38: each effect of the new choice and of each way on, in the engine's form, or no proposal at all.
   const declared = assistantVariables(document);
-  const ownEffects = addition === undefined ? [] : engineEffects(declared, addition.effects);
-  const wayEffects = addition === undefined ? [] : addition.next.map((next) => engineEffects(declared, next.effects));
+  const ownEffects = newScene === undefined ? [] : engineEffects(declared, newScene.effects);
+  const wayEffects = newScene === undefined ? [] : newScene.next.map((next) => engineEffects(declared, next.effects));
   if (ownEffects === null || wayEffects.some((effects) => effects === null)) return null;
   if (texts.length === 0 && addition === undefined) return null;
 
@@ -171,8 +188,20 @@ export function proposalOf(document: PortableCampaign, sceneId: string, changes:
   };
   for (const text of texts) if (!run(setText(working, text.at, text.after))) return null;
 
-  let added: ProposedScene | null = null;
-  if (addition !== undefined) {
+  let added: ProposedScene | ProposedEnding | null = null;
+  if (newEnding !== undefined) {
+    const made = newEndingId(working);
+    const base = `${NODES_POINTER}/${escapeToken(made)}`;
+    const from = `${NODES_POINTER}/${escapeToken(sceneId)}`;
+    if (!run(addEnding(working, made)) || !run({ label: "Set outcome", operations: [{ op: "add", path: `${base}/outcome`, value: newEnding.outcome }] }) || !run(setText(working, `${base}/textKey`, newEnding.text))) return null;
+    const index = (nodeOf(working, sceneId)?.choices ?? []).length;
+    const choice = addChoice(working, sceneId, made);
+    const choiceId = (choice.operations[0] as { readonly value?: { readonly id?: unknown } }).value?.id;
+    if (typeof choiceId !== "string" || !run(choice) || !run(setText(working, `${from}/choices/${index}/labelKey`, newEnding.label))) return null;
+    added = { label: newEnding.label, text: newEnding.text, outcome: newEnding.outcome, sceneId: made, choiceId };
+  }
+  if (newScene !== undefined) {
+    const addition = newScene;
     const made = newSceneId(working);
     const base = `${NODES_POINTER}/${escapeToken(made)}`;
     if (!run(addScene(working, made)) || !run(setText(working, `${base}/textKey`, addition.text))) return null;
@@ -221,6 +250,19 @@ function engineEffects(declared: readonly AssistantVariable[], effects: readonly
     } else return null;
   }
   return made;
+}
+
+/** Invariant 39's form for an ending to add from `sceneId`: a label and a text that hold something, one of the three outcomes, and nothing else (no choices, no effects). */
+function wellFormedEnding(document: PortableCampaign, sceneId: string, addition: AssistantNewEnding): boolean {
+  const filled = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
+  const own = addition as unknown as Record<string, unknown>;
+  return (
+    canAddScene(document, sceneId) &&
+    Object.keys(own).length === 3 &&
+    filled(addition.label) &&
+    filled(addition.text) &&
+    (own["outcome"] === "win" || own["outcome"] === "loss" || own["outcome"] === "neutral")
+  );
 }
 
 /** Invariant 37's form for a scene to add from `sceneId`: its texts and labels hold something, it has one to three choices, each to a scene of the document. */

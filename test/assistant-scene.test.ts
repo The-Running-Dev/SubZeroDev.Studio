@@ -41,7 +41,7 @@ describe("canAddScene (S28.1)", () => {
 });
 
 describe("the request that allows a new scene (S28.2)", () => {
-  const build = (id: string, newScene: boolean | undefined, turns: readonly AssistantTurn[] = []) => {
+  const build = (id: string, newScene: "scene" | "ending" | undefined, turns: readonly AssistantTurn[] = []) => {
     const document = moon();
     const built = assistantRequest(document, id, ["scene.text"], turns, "Let the player search the old well.", newScene);
     if (!built.ok) throw new Error("too large");
@@ -49,7 +49,7 @@ describe("the request that allows a new scene (S28.2)", () => {
   };
 
   it("with the option off or not given, has no places, and is the request S27 sent", () => {
-    const off = build("town", false);
+    const off = build("town", undefined);
     const none = build("town", undefined);
     expect(off.request.context).not.toHaveProperty("places");
     expect(JSON.stringify(off.request)).toBe(JSON.stringify(none.request));
@@ -57,7 +57,7 @@ describe("the request that allows a new scene (S28.2)", () => {
   });
 
   it("with it on for town, lists town, start and road, in one request of at most 6,000 bytes, naming cross and barrow among the scenes left out", () => {
-    const { request, leftOut } = build("town", true);
+    const { request, leftOut } = build("town", "scene");
     expect(request.context.places).toEqual(["town", "start", "road"]);
     expect(bytes(request)).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
     expect(leftOut.sceneIds).toContain("cross");
@@ -66,18 +66,18 @@ describe("the request that allows a new scene (S28.2)", () => {
   });
 
   it("with it on for camp, lists only camp", () => {
-    expect(build("camp", true).request.context.places).toEqual(["camp"]);
+    expect(build("camp", "scene").request.context.places).toEqual(["camp"]);
   });
 
   it("lists a linked scene that is a branch only if it is a choice scene or an ending", () => {
     const document = moon();
-    const places = build("town", true).request.context.places ?? [];
+    const places = build("town", "scene").request.context.places ?? [];
     for (const id of places) expect(["choice", "ending"]).toContain(nodesOf(document)[id]?.kind);
   });
 
   it("gives a scene that cannot take a new scene no places, even if asked for one", () => {
-    expect(build("road-arrive", true).request.context).not.toHaveProperty("places");
-    expect(build("fallen", true).request.context).not.toHaveProperty("places");
+    expect(build("road-arrive", "scene").request.context).not.toHaveProperty("places");
+    expect(build("fallen", "scene").request.context).not.toHaveProperty("places");
   });
 
   it("S28.3: for each of the 37 choice scenes, with one earlier exchange whose answer adds a 600-byte scene of three choices, the request holds the exchange within the limit", () => {
@@ -90,7 +90,7 @@ describe("the request that allows a new scene (S28.2)", () => {
         next: ["a", "b", "c"].map((letter) => ({ label: letter.repeat(40), goto: id })),
       };
       const turn: AssistantTurn = { sceneId: id, message: "Add a scene.", answer: { reply: "Here it is.", changes: [], additions: [addition] } };
-      const built = assistantRequest(document, id, assistantTargets(document, id), [turn], "Make the new scene shorter.", true);
+      const built = assistantRequest(document, id, assistantTargets(document, id), [turn], "Make the new scene shorter.", "scene");
       if (!built.ok) throw new Error(`${id} is too large`);
       expect(built.value.request.turns, id).toEqual([turn]);
       expect(built.value.leftOut.turns).toBe(0);
@@ -103,7 +103,7 @@ describe("the request that allows a new scene (S28.2)", () => {
   it("S28.8: an earlier answer with an addition is sent whole whether or not this request allows a new scene", () => {
     const document = moon();
     const turn: AssistantTurn = { sceneId: "town", message: "Add a scene.", answer: { reply: "Here.", changes: [], additions: [well] } };
-    for (const allowed of [true, false]) {
+    for (const allowed of ["scene", undefined] as const) {
       const built = assistantRequest(document, "town", ["scene.text"], [turn], "Make the new scene shorter.", allowed);
       if (!built.ok) throw new Error("too large");
       expect(built.value.request.turns).toEqual([turn]);
