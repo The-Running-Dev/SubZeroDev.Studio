@@ -507,10 +507,11 @@ The third of the brief's tools, from S25. The order proves first that a model sm
 author's own machine proposes text worth accepting, on one story scene. If it does not, the work stops
 there and the author decides. S25 showed that the model writes usable text when only a little may
 change, and damages labels when everything may, so S26 gives the author that control. S27 lets the
-author refine an answer in further messages. After it come structural changes to a story, then
-simulations and worlds. Those are sliced when S27 has been tried, because how well the model follows a
-conversation decides their design (contract, *Unresolved*). The first assistant release needs all three
-kinds.
+author refine an answer in further messages. S28 is the first change to a story's shape: one new scene
+and the choice that leads to it. After it come the other changes to a story, then simulations and
+worlds. Those are sliced when S28 has been tried, because whether a small model adds a scene worth keeping
+decides how much of a campaign it should be trusted to shape (contract, *Unresolved*). The first assistant
+release needs all three kinds.
 
 ## S25 — Ask for a change to a scene's text and accept it
 Status: done
@@ -613,3 +614,44 @@ Acceptance:
 Out of scope: saving the conversation, one conversation across several scenes, telling the model which suggestions were
 accepted, editing or resending an earlier message, showing the answer as it arrives, changes to the assistant's fixed
 instructions, adding or linking scenes and choices, simulations and worlds.
+
+## S28 — Add a scene the assistant drafts
+Status: todo
+Delivers: An author asks for something new to happen in a scene ("let the player search the old well") and gets a
+          drafted scene, the choice that leads to it and its ways on, to accept in one step or leave.
+Touches: `document` (`assistantRequest`, `canAddScene`, `proposalOf`), `assistant` (`ask`), `ui` (the assistant view)
+Depends on: S27
+Acceptance:
+  - S28.1 With Hollow Moon's `town` selected, the view offers "Add one new scene", off. Turned on, it stays on for the
+    next message about `town`; after another scene is selected, and then `town` again, it is off, and it goes off
+    when a proposal with a new scene kept is accepted. With a branch (`road-arrive`) or an ending (`fallen`) selected,
+    it is not offered.
+  - S28.2 The message is "Let the player search the old well.", only the scene's text is chosen and there is no earlier
+    exchange. With the option off, the body the fake server receives has no `places` in its campaign data, no
+    `additions` in its format, and the instructions S27 sent. With it on for `town`, `places` is
+    `["town", "start", "road"]`, the request is at most 6,000 bytes, the view names `cross` and `barrow` among the linked
+    scenes left out, and the format allows at most one addition, whose `goto` is one of those three places. For `camp`,
+    `places` is `["camp"]`.
+  - S28.3 For each of Hollow Moon's 37 choice scenes, with it on and one earlier exchange whose answer adds a scene of
+    600 bytes of text with three choices, the request holds that exchange and is at most 6,000 bytes.
+  - S28.4 An answer about `town` that adds a scene with two choices, to `town` and `road`, shows the new choice's label,
+    the scene's text, and each choice with the scene it leads to. It says that the new scene sets no variables. The
+    document, revision, unsaved mark, undo history and campaign file are unchanged.
+  - S28.5 Accept makes one undo step: `town` has 28 choices, the last going to a new choice scene with exactly that text
+    and those two choices, every new id and key is one the document did not have, and the canvas shows the scene. Undo
+    gives back the document as it was. The engine's checks report no error for the changed campaign.
+  - S28.6 An answer with new text for `scene.text` and a new scene shows both kept. With either left out, Accept makes
+    only the other, after a check of exactly that. With both left out, Accept is not offered and the view says why.
+  - S28.7 Each of these answers proposes nothing and says it could not be used: an addition when none was allowed, two
+    additions, a `goto` that is not a listed place, no choices, four choices, and an empty or blank label or text.
+  - S28.8 After an answer that added a scene, "Make the new scene shorter." with the option still on sends that whole
+    answer before the new message, and the new answer replaces the proposal. The conversation shows the added scene in
+    the earlier answer. With the option off again, the earlier answer is still sent whole.
+  - S28.9 By hand, a real local model is asked, with the option on and the scene's text chosen: `start` "Let the player
+    search the old well.", `town` "Add a choice to talk to the blacksmith's widow, with a scene for it.", `road` "Add a
+    scene where the player meets a lost child.", `forest` "Let the player follow a trail of blood." and `camp` "Add a
+    new scene.", each followed by "Make the new scene shorter." The decision log records the model, the times, how many
+    answers add one scene, how many second answers shorten it, and how many of the new scenes the author would keep.
+Out of scope: more than one new scene in an answer, a new choice to a scene that already exists, new endings, changing
+where a choice goes, removing scenes or choices, variables, requirements and effects, leaving out a single choice of the
+new scene before accepting it, editing a suggestion before accepting it, simulations and worlds.
