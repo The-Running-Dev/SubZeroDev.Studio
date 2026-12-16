@@ -1,6 +1,6 @@
 import { graphs, includeTargets, LAYOUT_WARNING } from "../document/graph.js";
 import { applyEdit, markSaved, newStoryGraphCampaign, openCampaign, redo, setText, undo } from "../document/index.js";
-import { addChoice, addEnding, addScene, newEndingId, newSceneId, removeChoice, removeScene, setGoto } from "../document/story.js";
+import { addChoice, addEnding, addScene, endingOutcome, newEndingId, newSceneId, removeChoice, removeScene, setGoto, setOutcome } from "../document/story.js";
 import {
   addEdge,
   addZone,
@@ -23,6 +23,7 @@ import type {
   Cell,
   CheckResult,
   Edit,
+  EndingOutcome,
   Finding,
   GraphProjection,
   MapProjection,
@@ -149,6 +150,8 @@ let campaign: OpenCampaign | null = null;
 let currentFindings: readonly Finding[] | null = null;
 /** Every text field on the page, by the pointer of the key it edits. */
 const fields = new Map<string, HTMLInputElement | HTMLTextAreaElement>();
+/** The outcome list of each ending in the editor, by node id. */
+const outcomes = new Map<string, HTMLSelectElement>();
 let saving = false;
 /** The story graph's positions the author placed, by dragging or in the sidecar the campaign opened with. Saving writes them. */
 let placed = new Map<string, Point>();
@@ -504,6 +507,7 @@ function changed(next: OpenCampaign): void {
       const text = textAt(next.document, at);
       if (field.value !== text) field.value = text;
     }
+    for (const [nodeId, list] of outcomes) list.value = endingOutcome(next.document, nodeId) ?? "neutral";
     renderGraph();
   }
   renderMap();
@@ -809,6 +813,7 @@ function select(nodeId: string | null, reveal: boolean): void {
 
 function buildEditor(open: OpenCampaign): void {
   fields.clear();
+  outcomes.clear();
   shape = shapeOf(open);
   const graph = storyGraph(open);
   const targets = new Map(graph?.edges.map((edge) => [edge.at, edge.to]) ?? []);
@@ -821,6 +826,8 @@ function buildEditor(open: OpenCampaign): void {
     heading.textContent = nodeId;
     heading.addEventListener("click", () => select(nodeId, false));
     section.append(heading);
+    const outcome = endingOutcome(open.document, nodeId);
+    if (outcome !== null) section.append(outcomeControl(nodeId, outcome));
     for (const { at, label, multiline } of nodeFields) {
       const wrapper = document.createElement("label");
       const caption = document.createElement("span");
@@ -845,6 +852,21 @@ function buildEditor(open: OpenCampaign): void {
   tableView.render(open);
   chainView.render(open);
   updateTitle();
+}
+
+/** How an ending counts for the player: win, loss or neutral. Choosing one is one edit that writes the ending's `outcome` and nothing else (S30.9). */
+function outcomeControl(nodeId: string, current: string): HTMLElement {
+  const wrapper = document.createElement("label");
+  const caption = document.createElement("span");
+  caption.textContent = "outcome";
+  const list = document.createElement("select");
+  list.dataset.outcomeFor = nodeId;
+  for (const value of ["win", "loss", "neutral"]) list.append(new Option(value, value));
+  list.value = current;
+  list.addEventListener("change", () => structural((open) => ({ edit: setOutcome(open.document, nodeId, list.value as EndingOutcome) })));
+  outcomes.set(nodeId, list);
+  wrapper.append(caption, list);
+  return wrapper;
 }
 
 /** Where a choice goes, as a list of the scenes and included campaigns, and a button that removes the choice. */

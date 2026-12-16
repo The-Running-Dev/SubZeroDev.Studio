@@ -52,8 +52,8 @@ describe("the variables the assistant may offer (S29.1)", () => {
 });
 
 describe("the request that names variables (S29.2, S29.3)", () => {
-  const ask = (id: string, variables: readonly string[], turns: readonly AssistantTurn[] = [], newScene = true) => {
-    const built = assistantRequest(moon(), id, ["scene.text"], turns, "Let the player pay for a drink.", newScene, variables);
+  const ask = (id: string, variables: readonly string[], turns: readonly AssistantTurn[] = [], adding: "scene" | "ending" | null = "scene") => {
+    const built = assistantRequest(moon(), id, ["scene.text"], turns, "Let the player pay for a drink.", adding ?? undefined, variables);
     if (!built.ok) throw new Error("too large");
     return built.value;
   };
@@ -61,7 +61,7 @@ describe("the request that names variables (S29.2, S29.3)", () => {
   it("with none picked, is the request S28 sent", () => {
     const none = ask("town", []);
     expect(JSON.stringify(none.request)).not.toContain("variables");
-    expect(JSON.stringify(none.request)).toBe(JSON.stringify(ask("town", [], [], true).request));
+    expect(JSON.stringify(none.request)).toBe(JSON.stringify(ask("town", [], [], "scene").request));
   });
 
   it("with item_potion and gold picked, lists them in campaign order with name, label, type and minimum, within 6,000 bytes", () => {
@@ -78,7 +78,7 @@ describe("the request that names variables (S29.2, S29.3)", () => {
   it("names at most four, and none without a new scene or for a name the campaign does not have", () => {
     const five = ask("town", ["gold", "hp", "weapon", "armor", "location"]);
     expect(five.request.context.variables).toHaveLength(4);
-    expect(ask("town", ["gold"], [], false).request.context).not.toHaveProperty("variables");
+    expect(ask("town", ["gold"], [], null).request.context).not.toHaveProperty("variables");
     expect(ask("town", ["nothing-like-it"]).request.context).not.toHaveProperty("variables");
     expect(ask("road-arrive", ["gold"]).request.context).not.toHaveProperty("variables");
   });
@@ -93,7 +93,7 @@ describe("the request that names variables (S29.2, S29.3)", () => {
         next: ["a", "b", "c"].map((letter) => ({ label: letter.repeat(40), effects: Array.from({ length: 3 }, () => effect("item_potion", "subtract", 100)), goto: id })),
       };
       const turn: AssistantTurn = { sceneId: id, message: "Add a scene.", answer: { reply: "Here it is.", changes: [], additions: [addition] } };
-      const built = assistantRequest(document, id, assistantTargets(document, id), [turn], "Make the new scene shorter.", true, ["pending_encounter", "location", "weapon", "armor"]);
+      const built = assistantRequest(document, id, assistantTargets(document, id), [turn], "Make the new scene shorter.", "scene", ["pending_encounter", "location", "weapon", "armor"]);
       if (!built.ok) throw new Error(`${id} is too large`);
       expect(built.value.request.turns, id).toEqual([turn]);
       expect(bytes(built.value.request), id).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
@@ -104,7 +104,7 @@ describe("the request that names variables (S29.2, S29.3)", () => {
     const document = moon();
     const content = document.campaign.content as unknown as { variables: Record<string, { values?: string[] }> };
     content.variables["weapon"]!.values = Array.from({ length: 400 }, (_, index) => `value-number-${index}`);
-    const built = assistantRequest(document, "town", ["scene.text"], [], "Add a scene.", true, ["weapon"]);
+    const built = assistantRequest(document, "town", ["scene.text"], [], "Add a scene.", "scene", ["weapon"]);
     expect(built.ok).toBe(false);
   });
 });

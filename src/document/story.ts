@@ -2,7 +2,7 @@
 // transition at another scene. Each is one undoable edit that keeps text and keys together
 // (invariant 7): a new scene or choice gets its key and its `strings` entry in the same edit, and a
 // removal takes with it the keys this window allocated that nothing else still references.
-import type { Edit, OpenCampaign, PortableCampaign } from "../shared/contract.js";
+import type { Edit, EndingOutcome, OpenCampaign, PortableCampaign } from "../shared/contract.js";
 import { NODES_POINTER } from "./graph.js";
 import { allocateKey } from "./index.js";
 import { orphanedKeys, stringPointer } from "./keys.js";
@@ -102,4 +102,23 @@ function nodesOf(document: PortableCampaign): Readonly<Record<string, unknown>> 
 
 function nodePointer(nodeId: string): string {
   return `${NODES_POINTER}/${escapeToken(nodeId)}`;
+}
+
+/**
+ * How an ending counts for the player: the outcome it declares, or `neutral` where it declares none. Null for anything
+ * but an `ending` node of the document.
+ */
+export function endingOutcome(document: PortableCampaign, nodeId: string): EndingOutcome | null {
+  const node = nodesOf(document)[nodeId] as { readonly kind?: unknown; readonly outcome?: unknown } | undefined;
+  if (node?.kind !== "ending") return null;
+  return node.outcome === "win" || node.outcome === "loss" ? node.outcome : "neutral";
+}
+
+/** The edit that sets an ending's `outcome` and nothing else. For a node that is not an ending it has no operations. */
+export function setOutcome(document: PortableCampaign, nodeId: string, outcome: EndingOutcome): Edit {
+  const label = `Set the outcome of ${nodeId}`;
+  const node = nodesOf(document)[nodeId] as { readonly kind?: unknown; readonly outcome?: unknown } | undefined;
+  if (node?.kind !== "ending") return { label, operations: [] };
+  const path = `${NODES_POINTER}/${escapeToken(nodeId)}/outcome`;
+  return { label, operations: [{ op: Object.hasOwn(node, "outcome") ? "replace" : "add", path, value: outcome }] };
 }

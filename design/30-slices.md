@@ -718,7 +718,7 @@ copying one variable to another, declaring a new variable, effects on a choice o
 an effect's amount before accepting it, choosing variables for the author, and everything S28 leaves out.
 
 ## S30 — Let the assistant draft an ending
-Status: todo
+Status: done
 Delivers: An author asks for a way the story can end here ("let the player eat the pale berries and die") and gets a
           drafted ending, the choice that leads to it and whether it is a win, a loss or neither, to accept in one step
           or leave. They can change that on any ending of the story.
