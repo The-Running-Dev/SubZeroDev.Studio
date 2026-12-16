@@ -1,7 +1,7 @@
 // S25.6's rules for when Accept is offered, without a window.
 import { describe, expect, it } from "vitest";
 import type { AssistantTurn, Finding } from "../src/shared/contract.ts";
-import { defaultChosen, exchangesOf, leftOutText, newErrors, settle, whyNotAccepted, withoutScene } from "../src/ui/assistant.ts";
+import { defaultChosen, exchangesOf, leftOutText, newErrors, onlyScenes, settle, whyNotAccepted, withoutScene } from "../src/ui/assistant.ts";
 
 const finding = (severity: Finding["severity"], code: string, pointer: string, message = code): Finding => ({ stage: "schema", severity, code, message, location: { pointer } as Finding["location"] });
 
@@ -67,6 +67,9 @@ describe("the conversation (S27.4, S27.7)", () => {
   it("S27.7: Start again removes the selected scene's exchanges and no other's", () => {
     expect(withoutScene(all, "a").map((each) => each.message)).toEqual(["two"]);
     expect(withoutScene(all, "c")).toEqual(all);
+    // A scene taken out of the campaign takes its exchanges with it, so a scene added later under the same id starts clean.
+    expect(onlyScenes(all, ["b"]).map((each) => each.message)).toEqual(["two"]);
+    expect(onlyScenes(all, [])).toEqual([]);
   });
 
   it("S27.3: says which linked scenes and how many earlier exchanges were left out, or nothing", () => {

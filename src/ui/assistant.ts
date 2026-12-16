@@ -53,6 +53,11 @@ export function withoutScene(turns: readonly AssistantTurn[], sceneId: string): 
   return turns.filter((turn) => turn.sceneId !== sceneId);
 }
 
+/** The conversation of the scenes that are still in the campaign. */
+export function onlyScenes(turns: readonly AssistantTurn[], sceneIds: readonly string[]): AssistantTurn[] {
+  return turns.filter((turn) => sceneIds.includes(turn.sceneId));
+}
+
 /** What the view says was left out of a request to fit it: earlier exchanges, and linked scenes. Empty when nothing was. */
 export function leftOutText(leftOut: { readonly sceneIds: readonly string[]; readonly turns: number }): string {
   const parts: string[] = [];
@@ -234,7 +239,6 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     shown = null;
     reply.textContent = "";
     proposalFor.textContent = "";
-    leftOut.textContent = "";
     changes.replaceChildren();
   };
   const row = (cells: readonly string[], cell: "td" | "th" = "td"): HTMLTableRowElement => {
@@ -370,7 +374,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       return;
     }
     // The exchange joins the scene it was asked about, whichever scene is selected now (S27.4).
-    turns = [...turns, { sceneId: asked.sceneId, message: asked.message, answer: answer.value }];
+    if (campaign !== null && sceneIds(campaign.document).includes(asked.sceneId)) turns = [...turns, { sceneId: asked.sceneId, message: asked.message, answer: answer.value }];
     present(asked, answer.value);
   };
 
@@ -378,7 +382,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     const proposal = proposalOf(asked.document, asked.sceneId, answer.changes);
     if (proposal === null) {
       // Words alone leave an earlier proposal as it was.
-      say("The model answered without proposing a change to this scene.");
+      say(`The model answered without proposing a change to ${asked.sceneId}.`);
       render();
       return;
     }
@@ -468,6 +472,8 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
 
   return {
     update(next, picked) {
+      // A scene taken out of the campaign takes its messages with it, so a scene added later under the same id starts clean.
+      turns = next === null ? turns : onlyScenes(turns, sceneIds(next.document));
       campaign = next;
       selected = picked;
       render();
@@ -481,6 +487,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       turns = [];
       stopTimer();
       clearProposal();
+      leftOut.textContent = "";
       say("");
       if (wasWaiting) void studio.cancelAssistant();
       render();
