@@ -2,8 +2,8 @@
 // what it proposes is shown beside what the scene says now. Nothing is applied until the author accepts,
 // and then it is one edit (invariants 30 and 34). Asking, cancelling, failing and discarding change nothing.
 import { applyOperations } from "../document/patch.js";
-import { assistantRequest, assistantTargets, assistantTexts, proposalOf, type Proposal } from "../document/assistant.js";
-import type { AssistantReply, AssistantSettings, AssistantTurn, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
+import { assistantRequest, assistantTargets, assistantTexts, canAddScene, proposalOf, type Proposal, type ProposedScene } from "../document/assistant.js";
+import type { AssistantNewScene, AssistantReply, AssistantSettings, AssistantTurn, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
 
 /**
  * The errors `after` has that `before` does not: a finding is the same one if it has the same stage, code and place.
@@ -18,7 +18,7 @@ export function newErrors(before: readonly Finding[], after: readonly Finding[])
 /** What stands between a proposal and Accept: null when nothing does, else the reason, in words. */
 export function whyNotAccepted(asked: Revision, now: Revision | null, copy: "none" | "checking" | "unchecked" | readonly Finding[]): string | null {
   if (now !== asked) return "The campaign changed after this was asked, so the proposal no longer fits it. Discard it and ask again.";
-  if (copy === "none") return "No text is kept, so there is nothing to accept. Keep at least one, or discard.";
+  if (copy === "none") return "Nothing is kept, so there is nothing to accept. Keep at least one text or the new scene, or discard.";
   if (copy === "checking") return "Checking the changed copy…";
   if (copy === "unchecked") return "Studio could not check the changed copy, so it is not offered.";
   // An internal error means the check itself did not run (the engine host was lost), whatever the original showed.
@@ -26,6 +26,17 @@ export function whyNotAccepted(asked: Revision, now: Revision | null, copy: "non
   const [first] = copy;
   if (first !== undefined) return `The changed copy would have an error the campaign does not have: ${first.message}`;
   return null;
+}
+
+/** What the view says of a scene the assistant drafted, a line each: the choice to it, its text, where each of its choices goes, and that it holds nothing more. */
+export function newSceneLines(scene: AssistantNewScene, id?: string): string[] {
+  const named = id === undefined ? "the new scene" : `the new scene ${id}`;
+  return [
+    `New choice: ${scene.label} (goes to ${named})`,
+    `Text: ${scene.text}`,
+    ...scene.next.map((next) => `Choice: ${next.label} (goes to ${next.goto})`),
+    "The new scene holds only text and choices. It sets no variables.",
+  ];
 }
 
 /** The texts chosen when a scene is first selected: its own text, if the assistant may change it. */
@@ -84,7 +95,11 @@ interface Shown {
   readonly proposed: readonly string[];
   /** The proposed targets the author keeps. */
   readonly kept: Set<string>;
-  /** The edit of the kept texts, whose copy is checked; null when none is kept. */
+  /** The scene the answer adds, with the ids it would get; null when the answer adds none. */
+  readonly added: ProposedScene | null;
+  /** Whether the new scene is kept. */
+  keptScene: boolean;
+  /** The edit of the kept texts and scene, whose copy is checked; null when none is kept. */
   proposal: Proposal | null;
   /** Counts the choices of kept texts, so a check finishing for an earlier one is ignored. */
   run: number;
@@ -118,6 +133,8 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const targetList = element<HTMLDivElement>("assistant-target-list");
   const targetsNone = element<HTMLParagraphElement>("assistant-targets-none");
   const message = element<HTMLTextAreaElement>("assistant-message");
+  const newScene = element<HTMLInputElement>("assistant-new-scene");
+  const newSceneLabel = element<HTMLLabelElement>("assistant-new-scene-label");
   const send = element<HTMLButtonElement>("assistant-send");
   const cancel = element<HTMLButtonElement>("assistant-cancel");
   const elapsed = element<HTMLSpanElement>("assistant-elapsed");
@@ -147,6 +164,8 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   let chosenFor: string | null = null;
   let targetsDrawn = "";
   let chosen = new Set<string>();
+  /** Whether the next question allows one new scene: off to begin with, and off again for another scene (S28.1). */
+  let allowNew = false;
   /** Counts resets, so an answer for a campaign that has gone is dropped. */
   let generation = 0;
   let listing = 0;
@@ -163,6 +182,9 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const render = (): void => {
     renderTargets();
     const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
+    const canAdd = here && campaign !== null && selected !== null && canAddScene(campaign.document, selected);
+    newSceneLabel.hidden = !canAdd;
+    newScene.checked = canAdd && allowNew;
     section.hidden = campaign === null || !hasScenes(campaign.document);
     send.disabled = !askable() || !here;
     cancel.disabled = waiting === null;
@@ -193,6 +215,11 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
         const answered = document.createElement("p");
         answered.textContent = `Assistant: ${turn.answer.reply}`;
         item.append(asked, answered);
+        for (const added of turn.answer.additions ?? []) {
+          const scene = document.createElement("p");
+          scene.textContent = `Assistant added a scene: ${newSceneLines(added).slice(0, -1).join(" · ")}`;
+          item.append(scene);
+        }
         return item;
       }),
     );
@@ -201,6 +228,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
     if (!here || campaign === null || selected === null) {
       chosenFor = null;
+      allowNew = false;
       chosen = new Set();
       targetsDrawn = "";
       targetList.replaceChildren();
@@ -210,6 +238,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     const names = assistantTargets(campaign.document, selected);
     if (chosenFor !== selected) {
       chosenFor = selected;
+      allowNew = false;
       chosen = new Set(defaultChosen(names));
     }
     chosen = new Set([...chosen].filter((name) => names.includes(name)));
@@ -324,7 +353,8 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const keep = (current: Shown): void => {
     current.run += 1;
     const kept = current.answer.changes.filter((change) => current.kept.has(change.target));
-    current.proposal = current.kept.size === 0 ? null : proposalOf(current.asked.document, current.asked.sceneId, kept);
+    const scene = current.keptScene ? current.answer.additions?.[0] : undefined;
+    current.proposal = current.kept.size === 0 && scene === undefined ? null : proposalOf(current.asked.document, current.asked.sceneId, kept, scene);
     current.copy = current.proposal === null ? "none" : "checking";
     render();
     void check(current, current.run);
@@ -338,7 +368,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       return;
     }
     // An earlier proposal stays on screen until a new one replaces it (S27.5).
-    const built = assistantRequest(campaign.document, selected, [...chosen], turns, text);
+    const built = assistantRequest(campaign.document, selected, [...chosen], turns, text, allowNew);
     if (!built.ok) {
       say(describeError({ kind: "assistant", error: built.error }));
       render();
@@ -379,7 +409,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   };
 
   const present = (asked: Asked, answer: AssistantReply): void => {
-    const proposal = proposalOf(asked.document, asked.sceneId, answer.changes);
+    const proposal = proposalOf(asked.document, asked.sceneId, answer.changes, answer.additions?.[0]);
     if (proposal === null) {
       // Words alone leave an earlier proposal as it was.
       say(`The model answered without proposing a change to ${asked.sceneId}.`);
@@ -390,7 +420,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     reply.textContent = answer.reply;
     proposalFor.textContent = `Proposal for ${asked.sceneId}.`;
     say("The model proposes this change. Nothing has been applied. Untick a text to leave it out.");
-    const current: Shown = { asked, answer, proposed: proposal.texts.map((text) => text.target), kept: new Set(proposal.texts.map((text) => text.target)), proposal, original: null, run: 0, copy: "checking" };
+    const current: Shown = { asked, answer, proposed: proposal.texts.map((text) => text.target), kept: new Set(proposal.texts.map((text) => text.target)), added: proposal.added, keptScene: proposal.added !== null, proposal, original: null, run: 0, copy: "checking" };
     shown = current;
     changes.replaceChildren(
       row(["Keep", "Text", "Now", "Proposed"], "th"),
@@ -410,11 +440,38 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
         line.firstElementChild?.appendChild(box);
         return line;
       }),
+      ...(proposal.added === null ? [] : [sceneRow(proposal.added, current)]),
     );
     render();
     void check(current, current.run);
   };
 
+  /** The row of the new scene: kept or left out as a whole, with all it holds. */
+  const sceneRow = (added: ProposedScene, current: Shown): HTMLTableRowElement => {
+    const line = row(["", "New scene", "Not in the campaign", ""]);
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = true;
+    box.dataset["keep"] = "new-scene";
+    box.setAttribute("aria-label", "Keep the new scene");
+    box.addEventListener("change", () => {
+      if (shown !== current) return;
+      current.keptScene = box.checked;
+      keep(current);
+    });
+    line.firstElementChild?.appendChild(box);
+    const proposed = line.lastElementChild;
+    for (const text of newSceneLines(added, added.sceneId)) {
+      const part = document.createElement("div");
+      part.textContent = text;
+      proposed?.appendChild(part);
+    }
+    return line;
+  };
+
+  newScene.addEventListener("change", () => {
+    allowNew = newScene.checked;
+  });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     void ask();
@@ -436,6 +493,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     const current = shown;
     if (current === null || current.proposal === null || whyNotAccepted(current.asked.revision, campaign?.revision ?? null, current.copy) !== null) return;
     clearProposal();
+    if (current.proposal.added !== null) allowNew = false;
     say("Applied as one change. Undo takes it back.");
     accept(current.proposal.edit, current.asked.revision);
     render();

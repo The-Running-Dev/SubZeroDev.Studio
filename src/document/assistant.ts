@@ -1,9 +1,10 @@
 // The assistant's two pure steps: the request for one scene, built from the document, and the edit an
 // answer's changes make. Nothing here sends anything; the main process does that (invariants 30-33).
-import type { AssistantReply, AssistantRequest, AssistantScene, AssistantTurn, Edit, PortableCampaign, Result } from "../shared/contract.js";
+import type { AssistantNewScene, AssistantReply, AssistantRequest, AssistantScene, AssistantTurn, Edit, PortableCampaign, Result } from "../shared/contract.js";
 import { graphs, NODES_POINTER } from "./graph.js";
 import { setText } from "./index.js";
-import { escapeToken } from "./patch.js";
+import { applyOperations, escapeToken, type StoredOperation } from "./patch.js";
+import { addChoice, addScene, newSceneId } from "./story.js";
 
 /** The most bytes of JSON one request holds (invariant 33). */
 export const MAX_REQUEST_BYTES = 6000;
@@ -22,12 +23,22 @@ export interface ProposedText {
   readonly after: string;
 }
 
+/** The scene a proposal adds: what the model drafted, and the ids Studio allocated for it. */
+export interface ProposedScene extends AssistantNewScene {
+  readonly sceneId: string;
+  /** The id of the choice added to the selected scene, which goes to it. */
+  readonly choiceId: string;
+}
+
 export interface Proposal {
   readonly edit: Edit;
   readonly texts: readonly ProposedText[];
+  /** Null when the answer adds no scene. */
+  readonly added: ProposedScene | null;
 }
 
 interface Node {
+  readonly kind?: unknown;
   readonly textKey?: unknown;
   readonly choices?: readonly { readonly id?: unknown; readonly labelKey?: unknown; readonly goto?: unknown }[];
 }
@@ -36,7 +47,9 @@ interface Node {
  * The request that asks about `sceneId`: the title, that scene, what the model may change (the `chosen` names
  * that `assistantTargets` lists, in its order; none is allowed) and the message always; then the scene's earlier
  * turns, newest back, until one does not fit; then the scenes a story edge joins to it, in document order, each if it
- * fits. Too large when the first group alone passes the limit.
+ * fits. Too large when the first group alone passes the limit. With `newScene` and a selected scene that is a choice
+ * scene, the request lists `places`: the selected scene, then each linked choice scene or ending that fits, which is
+ * listed and sent together (invariant 37).
  */
 export function assistantRequest(
   document: PortableCampaign,
@@ -44,11 +57,13 @@ export function assistantRequest(
   chosen: readonly string[],
   turns: readonly AssistantTurn[],
   message: string,
+  newScene = false,
 ): Result<BuiltRequest, { readonly kind: "too-large" }> {
   const scene = sceneOf(document, sceneId);
+  const allowed = newScene && canAddScene(document, sceneId);
   const title = (document as { readonly catalog?: { readonly title?: unknown } }).catalog?.title;
   const base: AssistantRequest = {
-    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name).filter((name) => chosen.includes(name)), neighbours: [] },
+    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name).filter((name) => chosen.includes(name)), neighbours: [], ...(allowed ? { places: [sceneId] } : {}) },
     turns: [],
     message,
   };
@@ -69,23 +84,35 @@ export function assistantRequest(
 
   // Then the scenes a story edge joins to it, in document order, each if it fits.
   const neighbours: AssistantScene[] = [];
+  const places: string[] = allowed ? [sceneId] : [];
   const leftOut: string[] = [];
   for (const id of neighbourIds(document, sceneId)) {
-    const next: AssistantRequest = { ...request, context: { ...request.context, neighbours: [...neighbours, sceneOf(document, id)] } };
+    const kind = nodeOf(document, id)?.kind;
+    const listed = allowed && (kind === "choice" || kind === "ending");
+    const context = { ...request.context, neighbours: [...neighbours, sceneOf(document, id)], ...(allowed ? { places: listed ? [...places, id] : places } : {}) };
+    const next: AssistantRequest = { ...request, context };
     if (size(next) <= MAX_REQUEST_BYTES) {
       neighbours.push(sceneOf(document, id));
+      if (listed) places.push(id);
       request = next;
     } else leftOut.push(id);
   }
   return { ok: true, value: { request, leftOut: { sceneIds: leftOut, turns: droppedTurns } } };
 }
 
+/** Whether a new scene may be added from `sceneId`: it is a choice scene, which has a list of choices to add one to. */
+export function canAddScene(document: PortableCampaign, sceneId: string): boolean {
+  return nodeOf(document, sceneId)?.kind === "choice";
+}
+
 /**
- * The one edit that makes the changes, with what each text was and becomes. A change that leaves its text as
- * it is drops out, and null stands for none left. A target that names no text of the scene, or is named
- * twice, gives no proposal at all.
+ * The one edit that makes the changes and adds the scene, with what each text was and becomes. A change that
+ * leaves its text as it is drops out, and null stands for none left and no scene. A target that names no text of
+ * the scene, or is named twice, gives no proposal at all; nor does a scene that breaks invariant 37: the selected
+ * scene is not a choice scene, a text or label is blank, it has no choice or more than three, or a choice goes to
+ * a scene the document does not have. Each step of the edit is computed against the document as the one before leaves it.
  */
-export function proposalOf(document: PortableCampaign, sceneId: string, changes: AssistantReply["changes"]): Proposal | null {
+export function proposalOf(document: PortableCampaign, sceneId: string, changes: AssistantReply["changes"], addition?: AssistantNewScene): Proposal | null {
   const targets = new Map(targetsOf(document, sceneId).map((target) => [target.name, target.at]));
   const named = new Set<string>();
   const texts: ProposedText[] = [];
@@ -96,9 +123,50 @@ export function proposalOf(document: PortableCampaign, sceneId: string, changes:
     const before = textOf(document, at);
     if (before !== change.text) texts.push({ target: change.target, at, before, after: change.text });
   }
-  if (texts.length === 0) return null;
-  const operations = texts.flatMap((text) => setText(document, text.at, text.after).operations);
-  return { edit: { label: `Apply the assistant's changes to ${sceneId}`, operations }, texts };
+  if (addition !== undefined && !wellFormed(document, sceneId, addition)) return null;
+  if (texts.length === 0 && addition === undefined) return null;
+
+  let working = document;
+  const operations: StoredOperation[] = [];
+  const run = (edit: Edit): boolean => {
+    const applied = applyOperations(working, edit.operations);
+    if (!applied.ok) return false;
+    operations.push(...edit.operations);
+    working = applied.value.document as PortableCampaign;
+    return true;
+  };
+  for (const text of texts) if (!run(setText(working, text.at, text.after))) return null;
+
+  let added: ProposedScene | null = null;
+  if (addition !== undefined) {
+    const made = newSceneId(working);
+    const base = `${NODES_POINTER}/${escapeToken(made)}`;
+    if (!run(addScene(working, made)) || !run(setText(working, `${base}/textKey`, addition.text))) return null;
+    for (const [index, next] of addition.next.entries()) {
+      if (!run(addChoice(working, made, next.goto)) || !run(setText(working, `${base}/choices/${index}/labelKey`, next.label))) return null;
+    }
+    const from = `${NODES_POINTER}/${escapeToken(sceneId)}`;
+    const index = (nodeOf(working, sceneId)?.choices ?? []).length;
+    const choice = addChoice(working, sceneId, made);
+    const choiceId = (choice.operations[0] as { readonly value?: { readonly id?: unknown } }).value?.id;
+    if (typeof choiceId !== "string" || !run(choice) || !run(setText(working, `${from}/choices/${index}/labelKey`, addition.label))) return null;
+    added = { ...addition, sceneId: made, choiceId };
+  }
+  return { edit: { label: `Apply the assistant's changes to ${sceneId}`, operations }, texts, added };
+}
+
+/** Invariant 37's form for a scene to add from `sceneId`: its texts and labels hold something, it has one to three choices, each to a scene of the document. */
+function wellFormed(document: PortableCampaign, sceneId: string, addition: AssistantNewScene): boolean {
+  const filled = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
+  return (
+    canAddScene(document, sceneId) &&
+    filled(addition.label) &&
+    filled(addition.text) &&
+    Array.isArray(addition.next) &&
+    addition.next.length >= 1 &&
+    addition.next.length <= 3 &&
+    addition.next.every((next) => filled(next?.label) && typeof next.goto === "string" && nodeOf(document, next.goto) !== undefined)
+  );
 }
 
 function size(request: AssistantRequest): number {

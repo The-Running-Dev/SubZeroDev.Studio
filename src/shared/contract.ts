@@ -353,11 +353,22 @@ export interface AssistantContext {
   /** What the model may change: "scene.text" and "choice.<choice id>.label", in document order. */
   readonly targets: readonly string[];
   readonly neighbours: readonly AssistantScene[];
+  /** The scenes a new scene's choices may lead to. Absent unless the author allowed a new scene (invariant 37). */
+  readonly places?: readonly string[];
+}
+
+/** A scene the assistant drafts: the label of the choice that leads to it, its text, and one to three choices on. */
+export interface AssistantNewScene {
+  readonly label: string;
+  readonly text: string;
+  readonly next: readonly { readonly label: string; readonly goto: string }[];
 }
 
 export interface AssistantReply {
   readonly reply: string;
   readonly changes: readonly { readonly target: string; readonly text: string }[];
+  /** At most one, and only when the request listed `places`. */
+  readonly additions?: readonly AssistantNewScene[];
 }
 
 export interface AssistantTurn {

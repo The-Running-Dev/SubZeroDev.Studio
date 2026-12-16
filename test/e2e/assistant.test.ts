@@ -447,4 +447,173 @@ describe("the assistant view", () => {
       await app.close();
     }
   });
+
+  it("offers one new scene where it can go, shows it, keeps or leaves it out, and accepts it as one step (S28.1 to S28.8)", { timeout: 900_000 }, async () => {
+    const moon = readHollowMoon() as { campaign: { content: { nodes: Record<string, Node> } }; strings: Record<string, string> };
+    const town = moon.campaign.content.nodes["town"];
+    if (town === undefined) throw new Error("Hollow Moon has no town");
+    expect(town.choices).toHaveLength(27);
+    const nextAt = `#editor [data-at="/campaign/content/nodes/town/choices/27/labelKey"]`;
+    const scene = { label: "Search the old well", text: "You lower the bucket. Something heavy catches the rope.", next: [{ label: "Pull it up", goto: "town" }, { label: "Leave it", goto: "road" }] };
+    const answered = (...additions: unknown[]): { content: string } => ({ content: JSON.stringify({ reply: "Here is a scene.", changes: [], additions }) });
+    const TOGGLE = "#assistant-new-scene";
+    // Once earlier answers are in the request, a place may be left out to fit, so later answers go only to town and start, which always stay.
+    const later = { ...scene, next: [{ label: "Pull it up", goto: "town" }, { label: "Leave it", goto: "start" }] };
+
+    const model = await startFakeModel({ answer: answered(scene) });
+    const userData = writeFiles({ "settings.json": JSON.stringify({ studioSettings: 1, recentFiles: [], assistant: { address: model.address, model: "fake-model:1b" } }) });
+    const campaign = join(writeFiles({ "moon.campaign.json": JSON.stringify(moon) }), "moon.campaign.json");
+    const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+    delete env["ELECTRON_RUN_AS_NODE"];
+    const app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${userData}`], env, timeout: 60_000 });
+    try {
+      await app.evaluate(({ dialog }, opened) => {
+        dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [opened] })) as typeof dialog.showOpenDialog;
+        dialog.showMessageBoxSync = (() => 0) as typeof dialog.showMessageBoxSync;
+      }, campaign);
+      const window = await app.firstWindow();
+      await window.click("#open");
+      await window.waitForSelector(`#editor section[data-node-id="town"]`, { timeout: 60_000 });
+      const select = async (id: string): Promise<void> => {
+        await window.click(`#editor section[data-node-id="${id}"] h2`);
+      };
+      const chats = (): number => model.requests.filter((request) => request.url.endsWith("/chat/completions")).length;
+      // Asks, and returns once the model has been asked and its answer is on screen.
+      const ask = async (message: string): Promise<void> => {
+        const before = chats();
+        await window.fill("#assistant-message", message);
+        await window.click("#assistant-send");
+        while (chats() === before) await new Promise((resolve) => setTimeout(resolve, 50));
+        await window.waitForSelector("#assistant-send:enabled", { timeout: 60_000 });
+      };
+      const settled = (): Promise<unknown> => window.waitForSelector("#assistant-send:enabled", { timeout: 60_000 });
+      const shown = (): Promise<string> => window.textContent("#assistant-changes").then((text) => text ?? "");
+      const sentData = (): { places?: string[]; neighbours: { id: string }[] } => {
+        const sent = model.requests.filter((request) => request.url.endsWith("/chat/completions")).at(-1)!.body as { messages: { content: string }[] };
+        const content = sent.messages[1]?.content ?? "";
+        return JSON.parse(content.slice(content.indexOf("\n") + 1)) as { places?: string[]; neighbours: { id: string }[] };
+      };
+      const sentFormat = (): string => JSON.stringify((model.requests.filter((request) => request.url.endsWith("/chat/completions")).at(-1)!.body as { response_format: unknown }).response_format);
+      await select("town");
+      await window.click("#assistant-panel summary");
+      await window.waitForSelector("#assistant-send:enabled", { timeout: 10_000 });
+      const before = readFileSync(campaign, "utf8");
+
+      // S28.1: offered for a choice scene, off to begin with; not for a branch or an ending.
+      expect(await window.isVisible(TOGGLE)).toBe(true);
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+      expect(await window.textContent("#assistant-ask")).toContain("Add one new scene");
+      await select("road-arrive");
+      expect(await window.isVisible(TOGGLE)).toBe(false);
+      await select("fallen");
+      expect(await window.isVisible(TOGGLE)).toBe(false);
+      await select("town");
+
+      // S28.2: with it off, nothing about a new scene is sent.
+      await ask("Let the player search the old well.");
+      await settled();
+      expect(sentData().places).toBeUndefined();
+      expect(sentFormat()).not.toContain("additions");
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(await shown()).toBe("");
+
+      // S28.2: on for town, the places are town, start and road, and the view names the scenes left out.
+      await window.check(TOGGLE);
+      await ask("Let the player search the old well.");
+      await settled();
+      expect(sentData().places).toEqual(["town", "start", "road"]);
+      expect(sentFormat()).toContain("additions");
+      const leftOut = (await window.textContent("#assistant-left-out")) ?? "";
+      expect(leftOut).toContain("cross");
+      expect(leftOut).toContain("barrow");
+
+      // S28.4: the proposal shows the new choice, the scene, where each choice goes and that it sets no variables; nothing changed.
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      const proposal = await shown();
+      expect(proposal).toContain(scene.label);
+      expect(proposal).toContain(scene.text);
+      for (const one of scene.next) expect(proposal).toContain(one.label);
+      expect(proposal).toMatch(/town/);
+      expect(proposal).toMatch(/road/);
+      expect(proposal).toContain("sets no variables");
+      expect(await window.title()).not.toMatch(/^●/);
+      expect(readFileSync(campaign, "utf8")).toBe(before);
+      expect(await window.$$eval("#assistant-conversation li", (items) => items.map((item) => item.textContent ?? "").at(-1) ?? "")).toContain(scene.text);
+
+      // S28.8: the next message, with the option still on, sends the whole answer before it.
+      expect(await window.isChecked(TOGGLE)).toBe(true);
+      model.answer = answered({ ...later, text: "A shorter scene." });
+      await ask("Make the new scene shorter.");
+      await settled();
+      const sent = (model.requests.filter((request) => request.url.endsWith("/chat/completions")).at(-1)!.body as { messages: { role: string; content: string }[] }).messages;
+      expect(sent.map((message) => message.role)).toEqual(["system", "user", "user", "assistant", "user", "assistant", "user", "assistant", "user"].slice(0, sent.length));
+      const earlier = sent.filter((message) => message.role === "assistant").at(-1);
+      expect(JSON.parse(earlier?.content ?? "{}")).toEqual({ reply: "Here is a scene.", changes: [], additions: [scene] });
+      expect(sent.at(-1)?.content).toBe("Make the new scene shorter.");
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      expect(await shown()).toContain("A shorter scene.");
+      expect(await shown()).not.toContain(scene.text);
+
+      // S28.6: the scene can be left out, and Accept is then not offered; with new text too, the other is made alone.
+      expect(await window.isChecked(`#assistant-changes input[data-keep="new-scene"]`)).toBe(true);
+      await window.uncheck(`#assistant-changes input[data-keep="new-scene"]`);
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(await window.textContent("#assistant-reason")).toContain("Keep at least one");
+      model.answer = { content: JSON.stringify({ reply: "Both.", changes: [{ target: "scene.text", text: "A quieter town." }], additions: [later] }) };
+      await ask("Both, please.");
+      await settled();
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      expect(await window.$$eval("#assistant-changes input[data-keep]", (boxes: HTMLInputElement[]) => boxes.filter((box) => box.checked).length)).toBe(2);
+      await window.uncheck(KEEP("scene.text"));
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      await window.uncheck(`#assistant-changes input[data-keep="new-scene"]`);
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(await window.textContent("#assistant-reason")).toContain("Keep at least one");
+      await window.check(KEEP("scene.text"));
+      await window.check(`#assistant-changes input[data-keep="new-scene"]`);
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+
+      // S28.5: Accept is one step: a 28th choice to the new scene, which stays selected-by-town; the toggle goes off; one undo gives it all back.
+      await window.click("#assistant-accept");
+      await dirty(window);
+      await window.waitForSelector(`#editor section[data-node-id="scene"]`, { timeout: 30_000 });
+      expect(await window.inputValue(nextAt)).toBe(scene.label);
+      expect(await window.inputValue(`#editor [data-at="/campaign/content/nodes/town/textKey"]`)).toBe("A quieter town.");
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+      expect(await window.isVisible(TOGGLE)).toBe(true);
+      await menu(app, "undo");
+      await window.waitForSelector(`#editor section[data-node-id="scene"]`, { state: "detached", timeout: 30_000 });
+      await clean(window);
+      expect(await window.$(nextAt)).toBeNull();
+
+      // S28.1: turned on, it is off again after another scene is selected and then town again.
+      await window.check(TOGGLE);
+      await select("start");
+      await select("town");
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+
+      // S28.7: two additions, or one the model was not allowed to make, propose nothing and say so.
+      await window.check(TOGGLE);
+      model.answer = answered(later, later);
+      await ask("Two scenes.");
+      await window.waitForFunction(() => document.getElementById("assistant-status")?.textContent?.includes("could not be used") === true, undefined, { timeout: 120_000 });
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      model.answer = answered({ ...scene, next: [{ label: "Away", goto: "cross" }] });
+      await ask("Somewhere else.");
+      await window.waitForFunction(() => document.getElementById("assistant-status")?.textContent?.includes("could not be used") === true, undefined, { timeout: 120_000 });
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(readFileSync(campaign, "utf8")).toBe(before);
+
+      // S28.8: with the option off again, an earlier answer that added a scene is still sent whole, and nothing about places is.
+      await window.uncheck(TOGGLE);
+      model.answer = { content: JSON.stringify({ reply: "Only words.", changes: [] }) };
+      await ask("Just talk.");
+      expect(sentData().places).toBeUndefined();
+      const history = (model.requests.filter((request) => request.url.endsWith("/chat/completions")).at(-1)!.body as { messages: { role: string; content: string }[] }).messages;
+      expect(history.some((message) => message.role === "assistant" && message.content.includes("A shorter scene."))).toBe(true);
+    } finally {
+      await model.stop();
+      await app.close();
+    }
+  });
 });

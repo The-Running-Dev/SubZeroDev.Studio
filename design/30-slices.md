@@ -616,7 +616,7 @@ accepted, editing or resending an earlier message, showing the answer as it arri
 instructions, adding or linking scenes and choices, simulations and worlds.
 
 ## S28 — Add a scene the assistant drafts
-Status: todo
+Status: done
 Delivers: An author asks for something new to happen in a scene ("let the player search the old well") and gets a
           drafted scene, the choice that leads to it and its ways on, to accept in one step or leave.
 Touches: `document` (`assistantRequest`, `canAddScene`, `proposalOf`), `assistant` (`ask`), `ui` (the assistant view)
