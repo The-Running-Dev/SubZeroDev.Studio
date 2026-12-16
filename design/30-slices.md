@@ -770,3 +770,82 @@ Acceptance:
 Out of scope: an ending and a new scene in one message, effects or requirements on the choice that leads to the ending, a
 choice to an ending that already exists, changing an `endingId`, the `exits` of a campaign that includes this one, editing
 a suggestion before accepting it, warnings about a text that does not read as an ending, and everything S29 leaves out.
+
+## S31 — Let the assistant propose a requirement on a choice
+Status: todo
+Delivers: An author picks a choice and says who may take it ("only from level 3, and with 30 gold") and gets a drafted
+          requirement, with the line the player reads while the choice is closed, to accept in one step or leave. The
+          story editor says in words what every choice requires and can take a requirement away.
+Touches: `document` (`choicesToClose`, `additionKind`, `needWords`, `choiceRequirement`, `removeRequirement`,
+         `assistantRequest`, `proposalOf`),
+         `assistant` (`ask`), `ui` (the assistant view, the story editor)
+Depends on: S30
+Acceptance:
+  - S31.1 With Hollow Moon's `town` selected, the view offers "Add a requirement to one choice" beside "Add one new scene"
+    and "Add one new ending", all off. Turning any of them on turns the others off and drops the picked variables. Turning
+    this one on shows a list of the 18 of `town`'s 27 choices that have no requirement, by label, with none chosen, and
+    the 73 variables, of which at most four can be picked. Until a choice and a variable are picked the view says which is
+    missing. The option and its picks stay for the next message about `town`; they are gone after another scene is
+    selected and then `town` again, and after a proposal with a requirement kept is accepted. The option is not offered with a
+    branch (`road-arrive`) or an ending (`fallen`) selected, nor with a scene, made for the test, whose every choice has a
+    requirement.
+  - S31.2 The message is "Only let the player rest if they have at least 30 gold.", only the scene's text is chosen and there
+    is no earlier exchange. With all options off, with the new scene on with and without `gold` picked, and with the ending
+    on, the body the fake server receives is, byte for byte, the one the code before this slice sends, stored as a test
+    fixture. With this option on and no choice or no variable picked, it is the one with all options off. With `rest` and
+    `gold` picked, its campaign data has `requirement` with the choice `rest` and no effects, `variables` with `gold` alone,
+    and no `places` or `newEnding`; and the format allows at most one addition, with exactly the choice `rest`, one need on
+    `gold` that is at least or at most a whole number, and a reason. With `travel-road` and `journey_turn` picked instead,
+    `requirement` has one effect, which adds 1 to `journey_turn`.
+  - S31.3 For each of Hollow Moon's 37 choice scenes, with a requirement allowed on its first choice without one, the
+    variables `pending_encounter`, `location`, `weapon` and `armor` picked, whose declarations are the longest, and one
+    earlier exchange whose answer adds a requirement on that choice with four needs and a reason of 200 bytes, the request
+    holds that exchange and is at most 6,000 bytes.
+  - S31.4 An answer about `town` that requires at least 30 `gold` for `rest`, with the reason "The innkeeper wants 30 gold.",
+    shows "Rest by the fire", "Gold is at least 30" and the reason. With `travel-road` and `journey_turn` instead, the view
+    also says that the choice adds 1 to it. The document, revision, unsaved mark, undo history and campaign file are
+    unchanged. For a requirement on `quarry`'s `travel-road`, the only choice there that is always open, the view says that a
+    player could find no open choice in the scene, and Accept is offered; for `town`'s `rest` it does not say so.
+  - S31.5 Accept makes one undo step: `rest` in `town` has the `requirements`
+    `{ "field": "var.gold", "operator": "greater_or_equal", "value": 30 }` and the `requirementFailKey`
+    `hollow-moon.town.rest.requirementFail`, whose text is the reason, and nothing else has changed. Undo gives back the
+    document as it was. A requirement with two needs is written as an `all` of both in the order given, and one on a `bool`
+    and an `enum` with `equals` and `not_equals`. With the same requirement accepted on the `rest` of `start` instead, a
+    playtest, which begins there with 25 gold, shows "Rest by the fire" closed with the reason.
+  - S31.6 An answer with new text for `scene.text` and a requirement shows both kept. With either left out, Accept makes
+    only the other, after a check of exactly that. With both left out, Accept is not offered and the view says why.
+  - S31.7 Each of these answers proposes nothing and says it could not be used. With all options off, the new scene on or the
+    ending on: a requirement. With this option on for `rest`, and `gold`, `level`, `weapon` and `cleared_road` picked: a
+    scene, an ending, two requirements, one on `travel-road`, one with no needs, two needs on `gold`, a need on `hp`, at least
+    1.5 gold, at least the text "30" of `gold`, at least 0 gold, at least 11 for `level`, `gold` equal to 5, `cleared_road`
+    not equal to true, `weapon` at least `sword`, `weapon` equal to `spoon`, an empty or blank reason, and a requirement that
+    also has an `outcome` or an `effects` list. Handed straight to `document`, the same needs, the one on `hp` aside, the same
+    reasons, and a good requirement on `town`'s `use-potion`, which has one already, give no proposal either.
+  - S31.8 After an answer that required 30 gold, "Make it 20 gold instead." with the option still on sends that whole answer
+    before the new message, and the new answer replaces the proposal. The conversation shows the needs, in words, and the
+    reason of the earlier answer. With all options off, or another one on, the earlier answer is still sent whole.
+  - S31.9 In the story editor `start`'s `buy-arming` says "Gold is at least 45", its `use-potion` says that Studio cannot put
+    the requirement in words, `kiln`'s `travel-beacon` names all three of its needs, and `start`'s `rest` says nothing. Of
+    Hollow Moon's 154 requirements, 116 are shown in words. "Remove requirement" on `buy-arming` takes the `requirements` and
+    `requirementFailKey` off the choice, and nothing else out of the document, in one undo step; undo puts both back in the
+    document and on screen. After S31.5's Accept on `town`'s `rest`, removing that requirement takes out the text Studio wrote
+    for its reason too.
+  - S31.10 In a new story to which a test has added one variable, a whole number `gold` that starts at 0, has a lowest value
+    of 0 and is changed by nothing, a proposed requirement of at least 5 gold on its choice shows the engine's error that the
+    choice can never be taken, and Accept is not offered.
+  - S31.11 A new scene is accepted from `town` whose new choice subtracts 15 gold. With the option then turned on, that choice
+    is in `town`'s list, and with `gold` picked the request's `requirement` has one effect, which subtracts 15 gold.
+  - S31.12 By hand, a real local model is asked, with the scene's text chosen: `town` `rest` (gold) "Only let the player rest
+    if they have at least 5 gold.", `town` `travel-road` (weapon) "The player must wield the Moonsteel before taking the old
+    road.", `ruins` `travel-crypt` (cleared_road) "Keep the crypt closed until the old road is cleared.", `cross`
+    `travel-marsh` (gold, level) "Only from level 3, and with 30 gold.", `camp` `travel-forest` (hp) "Only when the player is
+    badly hurt.", and, after S31.11's scene, the choice to it (gold) "Only if they can pay for it." They are followed by "Make
+    it 20 gold instead.", "Make the reason shorter.", "The other way round: close it once the road is cleared.", "Drop the
+    gold.", "Make it 20 health or less." and "Make the reason sound like the innkeeper speaking." The decision log records the
+    model, the times, how many first and how many second answers have the needs asked for, how many reasons fit their needs,
+    and how many of the requirements the author would keep.
+Out of scope: changing a requirement that is there, other than removing it; editing needs by hand; needs of which any one is
+enough; needs about the turn, scenes visited or achievements; hiding a choice instead of closing it; a requirement on a choice
+of a new scene in the same message; a requirement and a new scene or ending in one message; proposing new text for a reason
+that is there; warnings that a requirement lets a player pay more than they have; a check of whether the reason fits the
+needs; and everything S30 leaves out.
