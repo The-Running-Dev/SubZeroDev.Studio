@@ -924,4 +924,157 @@ describe("the assistant view", () => {
       await app.close();
     }
   });
+
+  it("offers one requirement on one choice, shows it in words, accepts it as one step, and shows and removes every requirement in the editor (S31.1, S31.2, S31.4, S31.5, S31.6, S31.8, S31.9)", { timeout: 900_000 }, async () => {
+    const moon = readHollowMoon() as { campaign: { content: { nodes: Record<string, { choices?: { id: string; requirements?: unknown }[] }> } }; strings: Record<string, string> };
+    const nodes = moon.campaign.content.nodes;
+    const at = (scene: string, id: string): number => nodes[scene]!.choices!.findIndex((choice) => choice.id === id);
+    const gold30 = { choice: "rest", needs: [{ variable: "gold", is: "at least", value: 30 }], reason: "The innkeeper wants 30 gold." };
+    const answered = (...additions: unknown[]): { content: string } => ({ content: JSON.stringify({ reply: "Here is a requirement.", changes: [], additions }) });
+    const TOGGLE = "#assistant-new-requirement";
+    const SCENE_ON = "#assistant-new-scene";
+    const ENDING_ON = "#assistant-new-ending";
+    const CHOICE = (id: string): string => `#assistant-choice-list input[data-choice="${id}"]`;
+    const VARIABLE = (name: string): string => `#assistant-variable-list input[data-variable="${name}"]`;
+    const REST_AT = `#editor [data-at="/campaign/content/nodes/town/choices/${at("town", "rest")}/labelKey"]`;
+    const model = await startFakeModel({ answer: answered(gold30) });
+    const userData = writeFiles({ "settings.json": JSON.stringify({ studioSettings: 1, recentFiles: [], assistant: { address: model.address, model: "fake-model:1b" } }) });
+    const campaign = join(writeFiles({ "moon.campaign.json": JSON.stringify(moon) }), "moon.campaign.json");
+    const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+    delete env["ELECTRON_RUN_AS_NODE"];
+    const app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${userData}`], env, timeout: 60_000 });
+    try {
+      await app.evaluate(({ dialog }, opened) => {
+        dialog.showOpenDialog = (() => Promise.resolve({ canceled: false, filePaths: [opened] })) as typeof dialog.showOpenDialog;
+        dialog.showMessageBoxSync = (() => 0) as typeof dialog.showMessageBoxSync;
+      }, campaign);
+      const window = await app.firstWindow();
+      await window.click("#open");
+      await window.waitForSelector(`#editor section[data-node-id="town"]`, { timeout: 60_000 });
+      const select = async (id: string): Promise<void> => {
+        await window.click(`#editor section[data-node-id="${id}"] h2`);
+      };
+      const chats = (): number => model.requests.filter((request) => request.url.endsWith("/chat/completions")).length;
+      const ask = async (message: string): Promise<void> => {
+        const before = chats();
+        await window.fill("#assistant-message", message);
+        await window.click("#assistant-send");
+        while (chats() === before) await new Promise((resolve) => setTimeout(resolve, 50));
+        await window.waitForSelector("#assistant-send:enabled", { timeout: 60_000 });
+      };
+      const shown = (): Promise<string> => window.textContent("#assistant-changes").then((text) => text ?? "");
+      const sentBody = (): { messages: { role: string; content: string }[] } => model.requests.filter((request) => request.url.endsWith("/chat/completions")).at(-1)!.body as { messages: { role: string; content: string }[] };
+      const sentData = (): { requirement?: { choice: string; effects?: unknown[] }; variables?: { name: string }[]; places?: string[]; newEnding?: boolean } => {
+        const content = sentBody().messages[1]?.content ?? "";
+        return JSON.parse(content.slice(content.indexOf("\n") + 1)) as { requirement?: { choice: string; effects?: unknown[] }; variables?: { name: string }[]; places?: string[]; newEnding?: boolean };
+      };
+      await select("town");
+      await window.click("#assistant-panel summary");
+      await window.waitForSelector("#assistant-send:enabled", { timeout: 10_000 });
+      const before = readFileSync(campaign, "utf8");
+
+      // S31.1: offered beside the others, all off; the choices without a requirement by label, none chosen; the variables; what is missing is said.
+      expect(await window.isVisible(TOGGLE)).toBe(true);
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+      expect(await window.textContent("#assistant-ask")).toContain("Add a requirement to one choice");
+      await window.check(TOGGLE);
+      expect(await window.$$eval("#assistant-choice-list input", (boxes) => boxes.length)).toBe(18);
+      expect(await window.$$eval("#assistant-choice-list input:checked", (boxes) => boxes.length)).toBe(0);
+      expect(await window.textContent("#assistant-choice-list")).toContain("Rest by the fire");
+      expect(await window.$(CHOICE("use-potion"))).toBeNull();
+      expect(await window.$$eval("#assistant-variable-list input", (boxes) => boxes.length)).toBe(73);
+      expect(await window.textContent("#assistant-requirement-missing")).toContain("choice");
+      await window.check(CHOICE("rest"));
+      expect(await window.textContent("#assistant-requirement-missing")).toContain("variable");
+      await window.check(SCENE_ON);
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+      await window.check(ENDING_ON);
+      expect(await window.isChecked(SCENE_ON)).toBe(false);
+      await window.check(TOGGLE);
+      expect(await window.isChecked(ENDING_ON)).toBe(false);
+      expect(await window.$$eval("#assistant-choice-list input:checked", (boxes) => boxes.length)).toBe(0);
+      await select("road-arrive");
+      expect(await window.isVisible(TOGGLE)).toBe(false);
+      await select("fallen");
+      expect(await window.isVisible(TOGGLE)).toBe(false);
+      await select("town");
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+
+      // S31.2: with a choice picked and no variable, the request is the all-off one; with both, it carries the requirement.
+      await window.check(TOGGLE);
+      await window.check(CHOICE("rest"));
+      await ask("Only let the player rest if they have at least 30 gold.");
+      expect(sentData().requirement).toBeUndefined();
+      await window.check(VARIABLE("gold"));
+      expect(await window.textContent("#assistant-requirement-missing")).toBe("");
+      await ask("Only let the player rest if they have at least 30 gold.");
+      expect(sentData().requirement).toEqual({ choice: "rest" });
+      expect(sentData().variables?.map((variable) => variable.name)).toEqual(["gold"]);
+      expect(sentData().places).toBeUndefined();
+
+      // S31.4: the proposal shows the choice, the need in words and the reason, and changes nothing.
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      const proposal = await shown();
+      expect(proposal).toContain("Rest by the fire");
+      expect(proposal).toContain("Gold is at least 30");
+      expect(proposal).toContain(gold30.reason);
+      expect(proposal).not.toContain("no open choice");
+      expect(await window.title()).not.toMatch(/^●/);
+      expect(readFileSync(campaign, "utf8")).toBe(before);
+
+      // S31.8: the next message sends the whole earlier answer, and the new answer replaces the proposal.
+      model.answer = answered({ ...gold30, needs: [{ variable: "gold", is: "at least", value: 20 }] });
+      await ask("Make it 20 gold instead.");
+      const earlier = sentBody().messages.filter((message) => message.role === "assistant").at(-1);
+      expect(JSON.parse(earlier?.content ?? "{}")).toEqual({ reply: "Here is a requirement.", changes: [], additions: [gold30] });
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      expect(await shown()).toContain("Gold is at least 20");
+      expect(await shown()).not.toContain("Gold is at least 30");
+
+      // S31.6: with new text and a requirement, either may be left out, and with both out Accept is not offered.
+      model.answer = { content: JSON.stringify({ reply: "Both.", changes: [{ target: "scene.text", text: "A quieter town." }], additions: [gold30] }) };
+      await ask("Both, please.");
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      expect(await window.$$eval("#assistant-changes input[data-keep]", (boxes: HTMLInputElement[]) => boxes.filter((box) => box.checked).length)).toBe(2);
+      await window.uncheck(KEEP("new-requirement"));
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+      await window.uncheck(KEEP("scene.text"));
+      expect(await window.isDisabled("#assistant-accept")).toBe(true);
+      expect(await window.textContent("#assistant-reason")).toContain("Keep at least one");
+      await window.check(KEEP("scene.text"));
+      await window.check(KEEP("new-requirement"));
+      await window.waitForSelector("#assistant-accept:enabled", { timeout: 240_000 });
+
+      // S31.5: Accept is one step: the requirement shows in the editor in words, the option goes off, and one undo gives it all back.
+      await window.click("#assistant-accept");
+      await dirty(window);
+      const words = `#editor section[data-node-id="town"] [data-requirement-for="town/${at("town", "rest")}"]`;
+      await window.waitForSelector(words, { timeout: 30_000 });
+      expect(await window.textContent(words)).toContain("Gold is at least 30");
+      expect(await window.isChecked(TOGGLE)).toBe(false);
+      await menu(app, "undo");
+      await window.waitForSelector(words, { state: "detached", timeout: 30_000 });
+      await clean(window);
+      expect(await window.inputValue(REST_AT)).toBe("Rest by the fire");
+
+      // S31.9: the editor says what each requirement is in words, or that it cannot, and takes it off in one step.
+      await select("start");
+      const buy = `[data-requirement-for="start/${at("start", "buy-arming")}"]`;
+      expect(await window.textContent(buy)).toContain("Gold is at least 45");
+      expect(await window.$(`[data-requirement-for="start/${at("start", "rest")}"]`)).toBeNull();
+      expect(await window.textContent(`[data-requirement-for="town/${at("town", "use-potion")}"]`)).toContain("cannot put");
+      expect(await window.textContent(`[data-requirement-for="kiln/${at("kiln", "travel-beacon")}"]`)).toContain(" and ");
+      const remove = `#editor section[data-node-id="start"] button[data-remove-requirement="${at("start", "buy-arming")}"]`;
+      await window.click(remove);
+      await dirty(window);
+      await window.waitForSelector(buy, { state: "detached", timeout: 30_000 });
+      await menu(app, "undo");
+      await window.waitForSelector(buy, { timeout: 30_000 });
+      await clean(window);
+      expect(await window.textContent(buy)).toContain("Gold is at least 45");
+    } finally {
+      await model.stop();
+      await app.close();
+    }
+  });
 });

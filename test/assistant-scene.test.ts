@@ -170,7 +170,7 @@ describe("proposalOf with a new scene (S28.4 to S28.6)", () => {
     if (!first.ok) throw new Error("rejected");
     const again = proposalOf(first.value.document, "town", [], well);
     expect(again?.added?.sceneId).toBe("scene-2");
-    expect(again?.added?.choiceId).toBe("choice-2");
+    expect((again?.added as { choiceId?: string } | null | undefined)?.choiceId).toBe("choice-2");
   });
 
   it("S28.6: text changes and an addition make one edit, and each can be left out", () => {

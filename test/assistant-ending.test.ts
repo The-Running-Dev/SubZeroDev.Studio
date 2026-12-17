@@ -248,7 +248,7 @@ describe("proposalOf with a new ending (S30.4 to S30.6)", () => {
     if (!first.ok) throw new Error("rejected");
     const again = proposalOf(first.value.document, "town", [], rest);
     expect(again?.added?.sceneId).toBe("ending-2");
-    expect(again?.added?.choiceId).toBe("choice-2");
+    expect((again?.added as { choiceId?: string } | null | undefined)?.choiceId).toBe("choice-2");
     const second = applyEdit(first.value, again!.edit);
     if (!second.ok) throw new Error("rejected");
     expect(nodesOf(second.value.document)["ending-2"]?.endingId).toBe("ending-2");

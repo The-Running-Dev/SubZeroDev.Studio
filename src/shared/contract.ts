@@ -355,10 +355,16 @@ export interface AssistantContext {
   readonly neighbours: readonly AssistantScene[];
   /** The scenes a new scene's choices may lead to. Absent unless the author allowed a new scene (invariant 37). */
   readonly places?: readonly string[];
-  /** The variables the author picked for a new scene's choices to change: one to four. Absent without `places` or with none picked (invariant 38). */
+  /** The variables the author picked: one to four, for a new scene's choices to change (invariant 38) or for a requirement's needs (invariant 40). Absent without `places` or `requirement`, or with none picked. */
   readonly variables?: readonly AssistantVariable[];
-  /** True when the author allowed one new ending. Never with `places` or `variables` (invariant 39). */
+  /** True when the author allowed one new ending. Never with `places`, `variables` or `requirement` (invariant 39). */
   readonly newEnding?: true;
+  /** Present when the author allowed one requirement on this choice of the scene. Never with `places` or `newEnding` (invariant 40). */
+  readonly requirement?: {
+    readonly choice: string;
+    /** What that choice adds to or takes from `variables`. Absent where it does neither. */
+    readonly effects?: readonly AssistantEffect[];
+  };
 }
 
 /** How an ending counts for the player: the three the engine knows. */
@@ -399,11 +405,25 @@ export interface AssistantNewEnding {
   readonly outcome: EndingOutcome;
 }
 
+/** One thing a requirement needs of a variable: an `int` at least or at most a whole number, a `bool` equal to true or false, an `enum` equal or not equal to one of its values. */
+export interface AssistantNeed {
+  readonly variable: string;
+  readonly is: "at least" | "at most" | "equal" | "not equal";
+  readonly value: number | boolean | string;
+}
+
+/** A requirement the assistant proposes on one choice: all the needs must hold for the choice to be open, and the reason is what the player reads while it is closed. */
+export interface AssistantRequirement {
+  readonly choice: string;
+  readonly needs: readonly AssistantNeed[];
+  readonly reason: string;
+}
+
 export interface AssistantReply {
   readonly reply: string;
   readonly changes: readonly { readonly target: string; readonly text: string }[];
-  /** At most one: a scene only when the request listed `places`, an ending only when it had `newEnding`. */
-  readonly additions?: readonly (AssistantNewScene | AssistantNewEnding)[];
+  /** At most one: a scene only when the request listed `places`, an ending only when it had `newEnding`, a requirement only when it had `requirement`. */
+  readonly additions?: readonly (AssistantNewScene | AssistantNewEnding | AssistantRequirement)[];
 }
 
 export interface AssistantTurn {

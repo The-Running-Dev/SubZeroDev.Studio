@@ -51,3 +51,13 @@ function withoutPointer(value: Json, at: string): Json {
   };
   return strip(value, 0);
 }
+
+/** The removal of the string whose key the field at `at` holds, when this window allocated that key and nothing outside the field references it. */
+export function orphanedKey(campaign: OpenCampaign, at: string): Edit["operations"] {
+  const key = valueAt(campaign.document, at);
+  if (typeof key !== "string" || !allocatedKeys(campaign).has(key) || !Object.hasOwn(campaign.document.strings, key)) return [];
+  const elsewhere = new Set<string>();
+  const { strings: _strings, ...body } = campaign.document;
+  collectKeys(withoutPointer(body, at), elsewhere);
+  return elsewhere.has(key) ? [] : [{ op: "remove" as const, path: stringPointer(key) }];
+}

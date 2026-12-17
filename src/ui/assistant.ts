@@ -2,8 +2,8 @@
 // what it proposes is shown beside what the scene says now. Nothing is applied until the author accepts,
 // and then it is one edit (invariants 30 and 34). Asking, cancelling, failing and discarding change nothing.
 import { applyOperations } from "../document/patch.js";
-import { isEnding, assistantRequest, assistantTargets, assistantTexts, assistantVariables, canAddScene, MAX_VARIABLES, proposalOf, type Proposal, type ProposedEnding, type ProposedScene } from "../document/assistant.js";
-import type { AssistantEffect, AssistantNewEnding, AssistantNewScene, AssistantVariable, AssistantReply, AssistantSettings, AssistantTurn, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
+import { additionKind, assistantRequest, assistantTargets, assistantTexts, assistantVariables, canAddScene, choiceLabel, closableChoices, MAX_VARIABLES, needWords, proposalOf, type Adding, type Proposal, type ProposedEnding, type ProposedRequirement, type ProposedScene } from "../document/assistant.js";
+import type { AssistantEffect, AssistantNewEnding, AssistantNewScene, AssistantRequirement, AssistantVariable, AssistantReply, AssistantSettings, AssistantTurn, Edit, Finding, OpenCampaign, PortableCampaign, Revision, StudioApi, StudioError } from "../shared/contract.js";
 
 /**
  * The errors `after` has that `before` does not: a finding is the same one if it has the same stage, code and place.
@@ -18,7 +18,7 @@ export function newErrors(before: readonly Finding[], after: readonly Finding[])
 /** What stands between a proposal and Accept: null when nothing does, else the reason, in words. */
 export function whyNotAccepted(asked: Revision, now: Revision | null, copy: "none" | "checking" | "unchecked" | readonly Finding[]): string | null {
   if (now !== asked) return "The campaign changed after this was asked, so the proposal no longer fits it. Discard it and ask again.";
-  if (copy === "none") return "Nothing is kept, so there is nothing to accept. Keep at least one text, the new scene or the new ending, or discard.";
+  if (copy === "none") return "Nothing is kept, so there is nothing to accept. Keep at least one text, the new scene, the new ending or the new requirement, or discard.";
   if (copy === "checking") return "Checking the changed copy…";
   if (copy === "unchecked") return "Studio could not check the changed copy, so it is not offered.";
   // An internal error means the check itself did not run (the engine host was lost), whatever the original showed.
@@ -110,6 +110,22 @@ export function newEndingLines(ending: AssistantNewEnding, id?: string): string[
   return [`New choice: ${ending.label} (goes to ${named})`, `Text: ${ending.text}`, `Outcome: ${ending.outcome}`];
 }
 
+/**
+ * What the view says of a requirement the assistant drafted, a line each: the choice, its needs in words, the reason, what the choice
+ * itself adds or takes away on those variables, and, when the choice was the scene's only open one, that no choice would be open.
+ */
+export function requirementLines(added: AssistantRequirement | ProposedRequirement, document: PortableCampaign, sceneId: string): string[] {
+  const variables = assistantVariables(document);
+  const name = (variable: string): string => variables.find((candidate) => candidate.name === variable)?.label ?? variable;
+  const proposed = added as Partial<ProposedRequirement>;
+  const lines = [`Choice: ${proposed.label ?? choiceLabel(document, sceneId, added.choice)}`, `Needs: ${needWords(document, added.needs)}`, `Reason: ${added.reason}`];
+  for (const effect of proposed.effects ?? []) {
+    lines.push(effect.change === "add" ? `This choice adds ${String(effect.value)} to ${name(effect.variable)}.` : `This choice takes ${String(effect.value)} from ${name(effect.variable)}.`);
+  }
+  if (proposed.noneAlwaysOpen === true) lines.push("A player could find no open choice in the scene.");
+  return lines;
+}
+
 /** The texts chosen when a scene is first selected: its own text, if the assistant may change it. */
 export function defaultChosen(targets: readonly string[]): string[] {
   return targets.includes("scene.text") ? ["scene.text"] : [];
@@ -167,7 +183,7 @@ interface Shown {
   /** The proposed targets the author keeps. */
   readonly kept: Set<string>;
   /** The scene or ending the answer adds, with the ids it would get; null when the answer adds none. */
-  readonly added: ProposedScene | ProposedEnding | null;
+  readonly added: ProposedScene | ProposedEnding | ProposedRequirement | null;
   /** Whether the new scene or ending is kept. */
   keptScene: boolean;
   /** The effects of the new scene the author left out, by `effectKey`. */
@@ -210,6 +226,12 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const newSceneLabel = element<HTMLLabelElement>("assistant-new-scene-label");
   const newEnding = element<HTMLInputElement>("assistant-new-ending");
   const newEndingLabel = element<HTMLLabelElement>("assistant-new-ending-label");
+  const newRequirement = element<HTMLInputElement>("assistant-new-requirement");
+  const newRequirementLabel = element<HTMLLabelElement>("assistant-new-requirement-label");
+  const choiceBox = element<HTMLFieldSetElement>("assistant-choices");
+  const choiceList = element<HTMLDivElement>("assistant-choice-list");
+  const variablesLegend = element<HTMLElement>("assistant-variables-legend");
+  const requirementMissing = element<HTMLParagraphElement>("assistant-requirement-missing");
   const variableBox = element<HTMLFieldSetElement>("assistant-variables");
   const variableList = element<HTMLDivElement>("assistant-variable-list");
   const send = element<HTMLButtonElement>("assistant-send");
@@ -242,7 +264,10 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   let targetsDrawn = "";
   let chosen = new Set<string>();
   /** What the next question allows the model to add: one new scene or one new ending, never both; nothing to begin with, and nothing again for another scene (S28.1, S30.1). */
-  let adding: "scene" | "ending" | null = null;
+  let adding: "scene" | "ending" | "requirement" | null = null;
+  /** The choice picked for the requirement: kept like the other picks (S31.1). */
+  let closing: string | null = null;
+  let choicesDrawn = "";
   /** The variables picked for the next question's new scene: kept while this scene stays selected and the option stays on (S29.1). */
   let picked = new Set<string>();
   let variablesDrawn = "";
@@ -261,6 +286,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   const askable = (): boolean => campaign !== null && selected !== null && settings?.model !== undefined && settings.model !== null && waiting === null;
   const render = (): void => {
     renderTargets();
+    renderChoices();
     renderVariables();
     const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
     const canAdd = here && campaign !== null && selected !== null && canAddScene(campaign.document, selected);
@@ -268,6 +294,9 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     newScene.checked = canAdd && adding === "scene";
     newEndingLabel.hidden = !canAdd;
     newEnding.checked = canAdd && adding === "ending";
+    const closable = here && campaign !== null && selected !== null ? closableChoices(campaign.document, selected) : [];
+    newRequirementLabel.hidden = closable.length === 0;
+    newRequirement.checked = closable.length > 0 && adding === "requirement";
     section.hidden = campaign === null || !hasScenes(campaign.document);
     send.disabled = !askable() || !here;
     cancel.disabled = waiting === null;
@@ -300,9 +329,13 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
         item.append(asked, answered);
         for (const added of turn.answer.additions ?? []) {
           const scene = document.createElement("p");
-          scene.textContent = isEnding(added)
-            ? `Assistant added an ending: ${newEndingLines(added).join(" · ")}`
-            : `Assistant added a scene: ${newSceneLines(added, undefined, campaign === null ? [] : assistantVariables(campaign.document)).filter((line) => line !== NO_VARIABLES_LINE).join(" · ")}`;
+          const kind = additionKind(added);
+          scene.textContent =
+            kind === "ending"
+              ? `Assistant added an ending: ${newEndingLines(added as AssistantNewEnding).join(" · ")}`
+              : kind === "requirement" && campaign !== null
+                ? `Assistant added a requirement: ${requirementLines(added as AssistantRequirement, campaign.document, turn.sceneId).join(" · ")}`
+                : `Assistant added a scene: ${newSceneLines(added as AssistantNewScene, undefined, campaign === null ? [] : assistantVariables(campaign.document)).filter((line) => line !== NO_VARIABLES_LINE).join(" · ")}`;
           item.append(scene);
         }
         return item;
@@ -311,8 +344,13 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
   };
   const renderVariables = (): void => {
     const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
-    const available = here && adding === "scene" && campaign !== null && selected !== null && canAddScene(campaign.document, selected) ? assistantVariables(campaign.document) : [];
+    const wanted = here && campaign !== null && selected !== null && ((adding === "scene" && canAddScene(campaign.document, selected)) || (adding === "requirement" && closableChoices(campaign.document, selected).length > 0));
+    const available = wanted && campaign !== null ? assistantVariables(campaign.document) : [];
     variableBox.hidden = available.length === 0;
+    variablesLegend.textContent = adding === "requirement" ? "Variables the requirement may be about (up to 4)" : "Variables the new scene may change (up to 4)";
+    const missing = adding === "requirement" && available.length > 0 ? (closing === null ? (picked.size === 0 ? "Pick the choice that gets the requirement and a variable it is about." : "Pick the choice that gets the requirement.") : picked.size === 0 ? "Pick a variable the requirement is about." : "") : "";
+    requirementMissing.textContent = missing;
+    requirementMissing.hidden = missing === "";
     picked = new Set([...picked].filter((name) => available.some((variable) => variable.name === name)));
     const drawn = JSON.stringify([selected, available.map((variable) => [variable.name, variable.label ?? null])]);
     if (drawn !== variablesDrawn) {
@@ -326,7 +364,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
           box.addEventListener("change", () => {
             if (box.checked) picked.add(variable.name);
             else picked.delete(variable.name);
-            syncVariables();
+            renderVariables();
           });
           label.append(box, variable.label === undefined ? ` ${variable.name}` : ` ${variable.name} (${variable.label})`);
           return label;
@@ -334,6 +372,33 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       );
     }
     syncVariables();
+  };
+  /** The choices a requirement may go on, drawn when the option is on: one may be picked, none to begin with. */
+  const renderChoices = (): void => {
+    const here = campaign !== null && selected !== null && sceneIds(campaign.document).includes(selected);
+    const closable = here && campaign !== null && selected !== null && adding === "requirement" ? closableChoices(campaign.document, selected) : [];
+    choiceBox.hidden = closable.length === 0;
+    if (closing !== null && !closable.some((choice) => choice.id === closing)) closing = null;
+    const drawn = JSON.stringify([selected, closable]);
+    if (drawn !== choicesDrawn) {
+      choicesDrawn = drawn;
+      choiceList.replaceChildren(
+        ...closable.map((choice) => {
+          const label = document.createElement("label");
+          const box = document.createElement("input");
+          box.type = "radio";
+          box.name = "assistant-choice";
+          box.dataset["choice"] = choice.id;
+          box.addEventListener("change", () => {
+            if (box.checked) closing = choice.id;
+            render();
+          });
+          label.append(box, ` ${choice.label}`);
+          return label;
+        }),
+      );
+    }
+    for (const box of Array.from(choiceList.querySelectorAll<HTMLInputElement>("input"))) box.checked = box.dataset["choice"] === closing;
   };
   /** Ticks the picked variables and withholds the rest once four are picked. */
   const syncVariables = (): void => {
@@ -348,6 +413,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     if (!here || campaign === null || selected === null) {
       chosenFor = null;
       adding = null;
+      closing = null;
       picked = new Set();
       chosen = new Set();
       targetsDrawn = "";
@@ -359,6 +425,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     if (chosenFor !== selected) {
       chosenFor = selected;
       adding = null;
+      closing = null;
       picked = new Set();
       chosen = new Set(defaultChosen(names));
     }
@@ -475,7 +542,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     current.run += 1;
     const kept = current.answer.changes.filter((change) => current.kept.has(change.target));
     const whole = current.keptScene ? current.answer.additions?.[0] : undefined;
-    const scene = whole === undefined ? undefined : isEnding(whole) ? whole : withoutLeft(whole, current.left);
+    const scene = whole === undefined ? undefined : additionKind(whole) === "scene" ? withoutLeft(whole as AssistantNewScene, current.left) : whole;
     current.proposal = current.kept.size === 0 && scene === undefined ? null : proposalOf(current.asked.document, current.asked.sceneId, kept, scene);
     current.copy = current.proposal === null ? "none" : "checking";
     render();
@@ -490,9 +557,16 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
       return;
     }
     // An earlier proposal stays on screen until a new one replaces it (S27.5).
-    const built = assistantRequest(campaign.document, selected, [...chosen], turns, text, adding ?? undefined, [...picked]);
+    const addition: Adding | undefined = adding === "requirement" ? (closing === null ? undefined : { requirementOn: closing }) : adding ?? undefined;
+    const built = assistantRequest(campaign.document, selected, [...chosen], turns, text, addition, [...picked]);
     if (!built.ok) {
-      say(picked.size > 0 && adding === "scene" ? "The scene and the variables you picked are too large to send together. Pick fewer variables, or shorten the message." : describeError({ kind: "assistant", error: built.error }));
+      say(
+        picked.size > 0 && adding === "scene"
+          ? "The scene and the variables you picked are too large to send together. Pick fewer variables, or shorten the message."
+          : picked.size > 0 && adding === "requirement"
+            ? "The requirement and the variables you picked are too large to send together. Pick fewer variables, or shorten the message."
+            : describeError({ kind: "assistant", error: built.error }),
+      );
       render();
       return;
     }
@@ -562,10 +636,41 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
         line.firstElementChild?.appendChild(box);
         return line;
       }),
-      ...(proposal.added === null ? [] : [isEnding(proposal.added) ? endingRow(proposal.added, current) : sceneRow(proposal.added, current, assistantVariables(asked.document))]),
+      ...(proposal.added === null ? [] : [addedRow(proposal.added, current, asked)]),
     );
     render();
     void check(current, current.run);
+  };
+
+  const addedRow = (added: ProposedScene | ProposedEnding | ProposedRequirement, current: Shown, asked: Asked): HTMLTableRowElement => {
+    const kind = additionKind(added);
+    if (kind === "ending") return endingRow(added as ProposedEnding, current);
+    if (kind === "requirement") return requirementRow(added as ProposedRequirement, current, asked);
+    return sceneRow(added as ProposedScene, current, assistantVariables(asked.document));
+  };
+
+  /** The row of the new requirement: kept or left out as a whole, with its choice, needs, reason and what the choice does. */
+  const requirementRow = (added: ProposedRequirement, current: Shown, asked: Asked): HTMLTableRowElement => {
+    const line = row(["", "New requirement", "None", ""]);
+    line.lastElementChild?.replaceChildren(
+      ...requirementLines(added, asked.document, asked.sceneId).map((text) => {
+        const div = document.createElement("div");
+        div.textContent = text;
+        return div;
+      }),
+    );
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = true;
+    box.dataset["keep"] = "new-requirement";
+    box.setAttribute("aria-label", "Keep the new requirement");
+    box.addEventListener("change", () => {
+      if (shown !== current) return;
+      current.keptScene = box.checked;
+      keep(current);
+    });
+    line.firstElementChild?.appendChild(box);
+    return line;
   };
 
   /** The row of the new ending: kept or left out as a whole, with its label, text and outcome. */
@@ -644,12 +749,20 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     adding = newScene.checked ? "scene" : null;
     // The picks go with the option: turned off and on again, none is picked (S29.1).
     picked = new Set();
+    closing = null;
+    render();
+  });
+  newRequirement.addEventListener("change", () => {
+    adding = newRequirement.checked ? "requirement" : null;
+    picked = new Set();
+    closing = null;
     render();
   });
   newEnding.addEventListener("change", () => {
     // The ending takes the other option's place, and with it the variables offered and picked (S30.1).
     adding = newEnding.checked ? "ending" : null;
     picked = new Set();
+    closing = null;
     render();
   });
   form.addEventListener("submit", (event) => {
@@ -675,6 +788,7 @@ export function createAssistantView(studio: Studio, describeError: Describe, acc
     clearProposal();
     if (current.proposal.added !== null) {
       adding = null;
+      closing = null;
       picked = new Set();
     }
     say("Applied as one change. Undo takes it back.");

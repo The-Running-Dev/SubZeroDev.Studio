@@ -63,10 +63,16 @@
             </fieldset>
             <label id="assistant-new-scene-label" hidden><input id="assistant-new-scene" type="checkbox" /> Add one new scene</label>
             <label id="assistant-new-ending-label" hidden><input id="assistant-new-ending" type="checkbox" /> Add one new ending</label>
+            <label id="assistant-new-requirement-label" hidden><input id="assistant-new-requirement" type="checkbox" /> Add a requirement to one choice</label>
+            <fieldset id="assistant-choices" hidden>
+              <legend>Choice that gets the requirement</legend>
+              <div id="assistant-choice-list"></div>
+            </fieldset>
             <fieldset id="assistant-variables" hidden>
-              <legend>Variables the new scene may change (up to 4)</legend>
+              <legend id="assistant-variables-legend">Variables the new scene may change (up to 4)</legend>
               <div id="assistant-variable-list"></div>
             </fieldset>
+            <p id="assistant-requirement-missing" role="status" hidden></p>
             <label>Ask about the selected scene <textarea id="assistant-message" rows="3"></textarea></label>
             <div class="controls">
               <button id="assistant-send" type="submit" disabled>Ask</button>
