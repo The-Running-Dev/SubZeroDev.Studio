@@ -772,7 +772,7 @@ choice to an ending that already exists, changing an `endingId`, the `exits` of 
 a suggestion before accepting it, warnings about a text that does not read as an ending, and everything S29 leaves out.
 
 ## S31 — Let the assistant propose a requirement on a choice
-Status: todo
+Status: done
 Delivers: An author picks a choice and says who may take it ("only from level 3, and with 30 gold") and gets a drafted
           requirement, with the line the player reads while the choice is closed, to accept in one step or leave. The
           story editor says in words what every choice requires and can take a requirement away.

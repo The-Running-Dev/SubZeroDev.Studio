@@ -5,7 +5,7 @@
 import type { Edit, EndingOutcome, OpenCampaign, PortableCampaign } from "../shared/contract.js";
 import { NODES_POINTER } from "./graph.js";
 import { allocateKey } from "./index.js";
-import { orphanedKeys, stringPointer } from "./keys.js";
+import { orphanedKey, orphanedKeys, stringPointer } from "./keys.js";
 import { escapeToken, valueAt } from "./patch.js";
 
 /** The first of `scene`, `scene-2`, `scene-3`… that no node has. */
@@ -121,4 +121,59 @@ export function setOutcome(document: PortableCampaign, nodeId: string, outcome: 
   if (node?.kind !== "ending") return { label, operations: [] };
   const path = `${NODES_POINTER}/${escapeToken(nodeId)}/outcome`;
   return { label, operations: [{ op: Object.hasOwn(node, "outcome") ? "replace" : "add", path, value: outcome }] };
+}
+
+/** One comparison in words: `<label> is <value>`, with `not`, `at least`, `at most`, `more than` or `less than` before the value. */
+export function comparisonWords(label: string, operator: "equals" | "not_equals" | "greater_or_equal" | "less_or_equal" | "greater_than" | "less_than", value: number | boolean | string): string {
+  const before = { equals: "", not_equals: "not ", greater_or_equal: "at least ", less_or_equal: "at most ", greater_than: "more than ", less_than: "less than " }[operator];
+  return `${label} is ${before}${String(value)}`;
+}
+
+/** What a variable is called to the author: its label where it has a non-blank one, else its name. */
+export function variableLabel(document: PortableCampaign, name: string): string {
+  const declared = valueAt(document, `/campaign/content/variables/${escapeToken(name)}`) as { readonly labelKey?: unknown } | undefined;
+  const key = declared?.labelKey;
+  const label = typeof key === "string" && Object.hasOwn(document.strings, key) ? document.strings[key] : undefined;
+  return label !== undefined && label.trim() !== "" ? label : name;
+}
+
+const COMPARISONS = ["equals", "not_equals", "greater_or_equal", "less_or_equal", "greater_than", "less_than"] as const;
+
+/** One comparison of a `var.<name>` field of a declared bool, int or enum variable with one value, in words; null for any other. */
+function comparisonOf(document: PortableCampaign, requirement: unknown): string | null {
+  if (typeof requirement !== "object" || requirement === null || Array.isArray(requirement)) return null;
+  const { field, operator, value } = requirement as { field?: unknown; operator?: unknown; value?: unknown };
+  if (typeof field !== "string" || !field.startsWith("var.") || typeof operator !== "string" || !(COMPARISONS as readonly string[]).includes(operator)) return null;
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return null;
+  const name = field.slice(4);
+  const declared = valueAt(document, `/campaign/content/variables/${escapeToken(name)}`) as { readonly type?: unknown } | undefined;
+  if (declared?.type !== "bool" && declared?.type !== "int" && declared?.type !== "enum") return null;
+  return comparisonWords(variableLabel(document, name), operator as (typeof COMPARISONS)[number], value);
+}
+
+/**
+ * What a choice needs before it is open. Null for a choice without `requirements`. `words` is the requirement in
+ * words when it is one comparison of a declared variable, or an `all` of them, and null for any other requirement.
+ */
+export function choiceRequirement(document: PortableCampaign, nodeId: string, index: number): { readonly words: string | null } | null {
+  const choice = valueAt(document, `${nodePointer(nodeId)}/choices/${index}`) as { readonly requirements?: unknown } | undefined;
+  if (choice === undefined || !Object.hasOwn(choice, "requirements")) return null;
+  const requirement = choice.requirements;
+  const all = typeof requirement === "object" && requirement !== null && !Array.isArray(requirement) ? (requirement as { readonly all?: unknown }).all : undefined;
+  const parts = Array.isArray(all) && all.length >= 1 && Object.keys(requirement as object).length === 1 ? all.map((part) => comparisonOf(document, part)) : [comparisonOf(document, requirement)];
+  return { words: parts.every((part): part is string => part !== null) ? parts.join(" and ") : null };
+}
+
+/**
+ * The edit that takes a choice's `requirements` and its `requirementFailKey` off it, and the reason's text with them
+ * where this window allocated its key and nothing else uses it (invariant 7). Without `requirements` it has no operations.
+ */
+export function removeRequirement(campaign: OpenCampaign, nodeId: string, index: number): Edit {
+  const at = `${nodePointer(nodeId)}/choices/${index}`;
+  const choice = valueAt(campaign.document, at) as { readonly id?: unknown; readonly requirements?: unknown; readonly requirementFailKey?: unknown } | undefined;
+  const label = `Remove the requirement from ${typeof choice?.id === "string" ? choice.id : `${index + 1}`} in ${nodeId}`;
+  if (choice === undefined || !Object.hasOwn(choice, "requirements")) return { label, operations: [] };
+  const operations: Edit["operations"][number][] = [{ op: "remove", path: `${at}/requirements` }];
+  if (Object.hasOwn(choice, "requirementFailKey")) operations.push({ op: "remove", path: `${at}/requirementFailKey` }, ...orphanedKey(campaign, `${at}/requirementFailKey`));
+  return { label, operations };
 }

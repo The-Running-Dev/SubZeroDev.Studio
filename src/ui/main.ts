@@ -1,6 +1,6 @@
 import { graphs, includeTargets, LAYOUT_WARNING } from "../document/graph.js";
 import { applyEdit, markSaved, newStoryGraphCampaign, openCampaign, redo, setText, undo } from "../document/index.js";
-import { addChoice, addEnding, addScene, endingOutcome, newEndingId, newSceneId, removeChoice, removeScene, setGoto, setOutcome } from "../document/story.js";
+import { addChoice, addEnding, addScene, choiceRequirement, endingOutcome, newEndingId, newSceneId, removeChoice, removeRequirement, removeScene, setGoto, setOutcome } from "../document/story.js";
 import {
   addEdge,
   addZone,
@@ -784,7 +784,12 @@ function storyGraph(open: OpenCampaign): GraphProjection | null {
 /** What the editor and canvas are built from: the scenes, their text fields and their transitions. */
 function shapeOf(open: OpenCampaign): string {
   const graph = storyGraph(open);
-  return JSON.stringify([storyTextFields(open.document).map(({ nodeId, fields: nodeFields }) => [nodeId, nodeFields.map((field) => field.at)]), graph?.edges.map((edge) => [edge.at, edge.to])]);
+  // A requirement shows in words beside its choice, so a choice gaining or losing one is a change of shape (S31.9).
+  const requirements = storyTextFields(open.document).flatMap(({ nodeId }) => {
+    const choices = ((open.document.campaign.content as unknown as { nodes: Record<string, { readonly choices?: readonly unknown[] }> }).nodes as Record<string, { readonly choices?: readonly unknown[] }>)[nodeId]?.choices ?? [];
+    return choices.map((_, index) => choiceRequirement(open.document, nodeId, index)).map((found, index) => (found === null ? null : [nodeId, index, found.words]));
+  });
+  return JSON.stringify([storyTextFields(open.document).map(({ nodeId, fields: nodeFields }) => [nodeId, nodeFields.map((field) => field.at)]), graph?.edges.map((edge) => [edge.at, edge.to]), requirements.filter((found) => found !== null)]);
 }
 
 function renderGraph(): void {
@@ -842,7 +847,7 @@ function buildEditor(open: OpenCampaign): void {
       wrapper.append(caption, input);
       section.append(wrapper);
       const choice = /\/choices\/(\d+)\/labelKey$/.exec(at);
-      if (choice !== null) section.append(choiceControls(nodeId, Number(choice[1]), at.replace(/labelKey$/, "goto"), targets, nodeIds, included));
+      if (choice !== null) section.append(choiceControls(open, nodeId, Number(choice[1]), at.replace(/labelKey$/, "goto"), targets, nodeIds, included));
     }
     return section;
   });
@@ -871,6 +876,7 @@ function outcomeControl(nodeId: string, current: string): HTMLElement {
 
 /** Where a choice goes, as a list of the scenes and included campaigns, and a button that removes the choice. */
 function choiceControls(
+  open: OpenCampaign,
   nodeId: string,
   index: number,
   gotoAt: string,
@@ -897,6 +903,20 @@ function choiceControls(
   remove.dataset.removeChoice = String(index);
   remove.addEventListener("click", () => structural((open) => ({ edit: removeChoice(open, nodeId, index) })));
   wrapper.append(caption, goto, remove);
+  // A requirement shows in words, or says Studio cannot put it in words; the one thing to do with it is take it off, in one step (S31.9).
+  const requirement = choiceRequirement(open.document, nodeId, index);
+  if (requirement !== null) {
+    const words = document.createElement("span");
+    words.className = "choice-requirement";
+    words.dataset.requirementFor = `${nodeId}/${index}`;
+    words.textContent = requirement.words === null ? "Studio cannot put this requirement in words." : `Requires: ${requirement.words}`;
+    const take = document.createElement("button");
+    take.type = "button";
+    take.textContent = "Remove requirement";
+    take.dataset.removeRequirement = String(index);
+    take.addEventListener("click", () => structural((now) => ({ edit: removeRequirement(now, nodeId, index) })));
+    wrapper.append(words, take);
+  }
   return wrapper;
 }
 

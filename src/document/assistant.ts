@@ -1,10 +1,10 @@
 // The assistant's two pure steps: the request for one scene, built from the document, and the edit an
 // answer's changes make. Nothing here sends anything; the main process does that (invariants 30-33).
-import type { AssistantEffect, AssistantNewEnding, AssistantNewScene, AssistantReply, AssistantRequest, AssistantScene, AssistantTurn, AssistantVariable, Edit, PortableCampaign, Result } from "../shared/contract.js";
+import type { AssistantEffect, AssistantNeed, AssistantNewEnding, AssistantNewScene, AssistantReply, AssistantRequest, AssistantRequirement, AssistantScene, AssistantTurn, AssistantVariable, Edit, PortableCampaign, Result } from "../shared/contract.js";
 import { graphs, NODES_POINTER } from "./graph.js";
 import { setText } from "./index.js";
 import { applyOperations, escapeToken, type StoredOperation } from "./patch.js";
-import { addChoice, addEnding, addScene, newEndingId, newSceneId } from "./story.js";
+import { addChoice, addEnding, addScene, comparisonWords, newEndingId, newSceneId, variableLabel } from "./story.js";
 
 /** The most bytes of JSON one request holds (invariant 33). */
 export const MAX_REQUEST_BYTES = 6000;
@@ -34,6 +34,15 @@ export interface ProposedScene extends AssistantNewScene {
   readonly choiceId: string;
 }
 
+/** The requirement a proposal adds: what the model drafted, the scene and the label of the choice it closes, what that choice does to the needs' variables, and whether it leaves a player no open choice. */
+export interface ProposedRequirement extends AssistantRequirement {
+  readonly sceneId: string;
+  readonly label: string;
+  readonly effects?: readonly AssistantEffect[];
+  /** With it, every choice of the scene has `requirements` or `showWhen`. */
+  readonly noneAlwaysOpen: boolean;
+}
+
 /** The ending a proposal adds: what the model drafted, the id Studio allocated for it (its node id and its `endingId`), and the id of the choice that goes to it. */
 export interface ProposedEnding extends AssistantNewEnding {
   readonly sceneId: string;
@@ -43,19 +52,32 @@ export interface ProposedEnding extends AssistantNewEnding {
 export interface Proposal {
   readonly edit: Edit;
   readonly texts: readonly ProposedText[];
-  /** Null when the answer adds no scene and no ending. */
-  readonly added: ProposedScene | ProposedEnding | null;
+  /** Null when the answer adds no scene, ending or requirement. */
+  readonly added: ProposedScene | ProposedEnding | ProposedRequirement | null;
 }
 
-/** Whether an addition is an ending: it has an `outcome`, which no scene has (invariant 39). */
-export function isEnding(addition: AssistantNewScene | AssistantNewEnding): addition is AssistantNewEnding {
-  return Object.hasOwn(addition, "outcome");
+/** What the author allows the model to add: a new scene, a new ending, or a requirement on the choice with this id. */
+export type Adding = "scene" | "ending" | { readonly requirementOn: string };
+
+/** What an addition is: it has `needs` for a requirement, an `outcome` for an ending, else it is a scene (invariants 37 to 40). */
+export function additionKind(addition: AssistantNewScene | AssistantNewEnding | AssistantRequirement): "scene" | "ending" | "requirement" {
+  return Object.hasOwn(addition, "needs") ? "requirement" : Object.hasOwn(addition, "outcome") ? "ending" : "scene";
+}
+
+interface Choice {
+  readonly id?: unknown;
+  readonly labelKey?: unknown;
+  readonly goto?: unknown;
+  readonly effects?: unknown;
+  readonly requirements?: unknown;
+  readonly requirementFailKey?: unknown;
+  readonly showWhen?: unknown;
 }
 
 interface Node {
   readonly kind?: unknown;
   readonly textKey?: unknown;
-  readonly choices?: readonly { readonly id?: unknown; readonly labelKey?: unknown; readonly goto?: unknown }[];
+  readonly choices?: readonly Choice[];
 }
 
 /**
@@ -76,16 +98,20 @@ export function assistantRequest(
   chosen: readonly string[],
   turns: readonly AssistantTurn[],
   message: string,
-  adding?: "scene" | "ending",
+  adding?: Adding,
   variables: readonly string[] = [],
 ): Result<BuiltRequest, { readonly kind: "too-large" }> {
   const scene = sceneOf(document, sceneId);
   const allowed = adding === "scene" && canAddScene(document, sceneId);
   const ending = adding === "ending" && canAddScene(document, sceneId);
-  const picked = allowed ? assistantVariables(document).filter((variable) => variables.includes(variable.name)).slice(0, MAX_VARIABLES) : [];
+  const closing = typeof adding === "object" && choicesToClose(document, sceneId).includes(adding.requirementOn) ? adding.requirementOn : undefined;
+  const picked = allowed || closing !== undefined ? assistantVariables(document).filter((variable) => variables.includes(variable.name)).slice(0, MAX_VARIABLES) : [];
+  // A requirement is about a variable: with none picked the request is the one built without it.
+  const effects = closing !== undefined && picked.length > 0 ? choiceEffects(document, sceneId, closing, picked.map((variable) => variable.name)) : [];
+  const requirement = closing !== undefined && picked.length > 0 ? { choice: closing, ...(effects.length > 0 ? { effects } : {}) } : undefined;
   const title = (document as { readonly catalog?: { readonly title?: unknown } }).catalog?.title;
   const base: AssistantRequest = {
-    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name).filter((name) => chosen.includes(name)), neighbours: [], ...(allowed ? { places: [sceneId] } : {}), ...(ending ? { newEnding: true as const } : {}), ...(picked.length > 0 ? { variables: picked } : {}) },
+    context: { campaignTitle: typeof title === "string" ? title : "", scene, targets: targetsOf(document, sceneId).map((target) => target.name).filter((name) => chosen.includes(name)), neighbours: [], ...(allowed ? { places: [sceneId] } : {}), ...(ending ? { newEnding: true as const } : {}), ...(picked.length > 0 ? { variables: picked } : {}), ...(requirement !== undefined ? { requirement } : {}) },
     turns: [],
     message,
   };
@@ -143,6 +169,51 @@ export function assistantVariables(document: PortableCampaign): readonly Assista
   return found;
 }
 
+/**
+ * The ids of the choices of `sceneId` a requirement may go on, in document order: those of a choice scene with neither
+ * `requirements` nor `requirementFailKey`, whose id no other choice of the scene has (invariant 40).
+ */
+export function choicesToClose(document: PortableCampaign, sceneId: string): readonly string[] {
+  const node = nodeOf(document, sceneId);
+  if (node?.kind !== "choice") return [];
+  const choices = node.choices ?? [];
+  return choices
+    .filter((choice) => typeof choice.id === "string" && !Object.hasOwn(choice, "requirements") && !Object.hasOwn(choice, "requirementFailKey") && choices.filter((other) => other.id === choice.id).length === 1)
+    .map((choice) => choice.id as string);
+}
+
+/** The choices of `sceneId` a requirement may go on, each with the label the player reads (or its id when it has none). */
+export function closableChoices(document: PortableCampaign, sceneId: string): readonly { readonly id: string; readonly label: string }[] {
+  return choicesToClose(document, sceneId).map((id) => ({ id, label: choiceLabel(document, sceneId, id) }));
+}
+
+/** The label the player reads on a choice of a scene, or the choice's id when it has none. */
+export function choiceLabel(document: PortableCampaign, sceneId: string, choiceId: string): string {
+  const index = (nodeOf(document, sceneId)?.choices ?? []).findIndex((choice) => choice.id === choiceId);
+  const label = index < 0 ? "" : textOf(document, `${NODES_POINTER}/${escapeToken(sceneId)}/choices/${index}/labelKey`);
+  return label === "" ? choiceId : label;
+}
+
+const NEED_OPERATORS = { "at least": "greater_or_equal", "at most": "less_or_equal", equal: "equals", "not equal": "not_equals" } as const;
+
+/** The needs in words, as `choiceRequirement` gives them once they are accepted: `Gold is at least 30 and Weapon is not sword`. */
+export function needWords(document: PortableCampaign, needs: readonly AssistantNeed[]): string {
+  return needs.map((need) => comparisonWords(variableLabel(document, need.variable), NEED_OPERATORS[need.is], need.value)).join(" and ");
+}
+
+/** What the choice adds to or takes from the named variables, as the model is told: the engine's increments and decrements by a whole number from 1 up, in document order. */
+function choiceEffects(document: PortableCampaign, sceneId: string, choiceId: string, names: readonly string[]): AssistantEffect[] {
+  const choice = (nodeOf(document, sceneId)?.choices ?? []).find((candidate) => candidate.id === choiceId);
+  const effects = Array.isArray(choice?.effects) ? (choice.effects as readonly { readonly op?: unknown; readonly var?: unknown; readonly by?: unknown }[]) : [];
+  const found: AssistantEffect[] = [];
+  for (const effect of effects) {
+    if (typeof effect !== "object" || effect === null || (effect.op !== "increment" && effect.op !== "decrement")) continue;
+    if (typeof effect.var !== "string" || !names.includes(effect.var) || typeof effect.by !== "number" || !Number.isSafeInteger(effect.by) || effect.by < 1) continue;
+    found.push({ variable: effect.var, change: effect.op === "increment" ? "add" : "subtract", value: effect.by });
+  }
+  return found;
+}
+
 /** Whether a new scene may be added from `sceneId`: it is a choice scene, which has a list of choices to add one to. */
 export function canAddScene(document: PortableCampaign, sceneId: string): boolean {
   return nodeOf(document, sceneId)?.kind === "choice";
@@ -155,9 +226,14 @@ export function canAddScene(document: PortableCampaign, sceneId: string): boolea
  * scene is not a choice scene, a text or label is blank, it has no choice or more than three, or a choice goes to
  * a scene the document does not have. Each step of the edit is computed against the document as the one before leaves it.
  */
-export function proposalOf(document: PortableCampaign, sceneId: string, changes: AssistantReply["changes"], addition?: AssistantNewScene | AssistantNewEnding): Proposal | null {
-  const newEnding = addition !== undefined && isEnding(addition) ? addition : undefined;
-  const newScene = addition !== undefined && newEnding === undefined ? (addition as AssistantNewScene) : undefined;
+export function proposalOf(document: PortableCampaign, sceneId: string, changes: AssistantReply["changes"], addition?: AssistantNewScene | AssistantNewEnding | AssistantRequirement): Proposal | null {
+  if (addition !== undefined && (typeof addition !== "object" || addition === null)) return null;
+  const kind = addition === undefined ? undefined : additionKind(addition);
+  const newEnding = kind === "ending" ? (addition as AssistantNewEnding) : undefined;
+  const newScene = kind === "scene" ? (addition as AssistantNewScene) : undefined;
+  const newRequirement = kind === "requirement" ? (addition as AssistantRequirement) : undefined;
+  const requirement = newRequirement === undefined ? undefined : requirementOf(document, sceneId, newRequirement);
+  if (newRequirement !== undefined && requirement === null) return null;
   const targets = new Map(targetsOf(document, sceneId).map((target) => [target.name, target.at]));
   const named = new Set<string>();
   const texts: ProposedText[] = [];
@@ -188,7 +264,22 @@ export function proposalOf(document: PortableCampaign, sceneId: string, changes:
   };
   for (const text of texts) if (!run(setText(working, text.at, text.after))) return null;
 
-  let added: ProposedScene | ProposedEnding | null = null;
+  let added: ProposedScene | ProposedEnding | ProposedRequirement | null = null;
+  if (newRequirement !== undefined && requirement !== undefined && requirement !== null) {
+    const choiceAt = `${NODES_POINTER}/${escapeToken(sceneId)}/choices/${requirement.index}`;
+    if (!run({ label: "Set requirement", operations: [{ op: "add", path: `${choiceAt}/requirements`, value: requirement.engine }] }) || !run(setText(working, `${choiceAt}/requirementFailKey`, newRequirement.reason))) return null;
+    const effects = choiceEffects(document, sceneId, newRequirement.choice, newRequirement.needs.map((need) => need.variable));
+    const others = (nodeOf(document, sceneId)?.choices ?? []).filter((choice) => choice.id !== newRequirement.choice);
+    added = {
+      choice: newRequirement.choice,
+      needs: newRequirement.needs,
+      reason: newRequirement.reason,
+      sceneId,
+      label: choiceLabel(document, sceneId, newRequirement.choice),
+      ...(effects.length > 0 ? { effects } : {}),
+      noneAlwaysOpen: others.every((choice) => Object.hasOwn(choice, "requirements") || Object.hasOwn(choice, "showWhen")),
+    };
+  }
   if (newEnding !== undefined) {
     const made = newEndingId(working);
     const base = `${NODES_POINTER}/${escapeToken(made)}`;
@@ -250,6 +341,47 @@ function engineEffects(declared: readonly AssistantVariable[], effects: readonly
     } else return null;
   }
   return made;
+}
+
+type EngineComparison = { readonly field: string; readonly operator: (typeof NEED_OPERATORS)[AssistantNeed["is"]]; readonly value: number | boolean | string };
+
+/**
+ * Invariant 40's form for a requirement on `sceneId`: the engine's `requirements` for it and the index of its choice, or
+ * null. It is on a choice `choicesToClose` gives, has one to four needs on different variables the document declares,
+ * and a reason that holds something. A need is `at least` or `at most` a safe integer for an `int`, `equal` to true or
+ * false for a `bool`, `equal` or `not equal` to a declared value for an `enum`, and is met by some of the values the
+ * variable declares and not by all.
+ */
+function requirementOf(document: PortableCampaign, sceneId: string, addition: AssistantRequirement): { readonly index: number; readonly engine: EngineComparison | { readonly all: readonly EngineComparison[] } } | null {
+  const own = addition as unknown as Record<string, unknown>;
+  if (!canAddScene(document, sceneId) || Object.keys(own).length !== 3 || typeof addition.choice !== "string" || typeof addition.reason !== "string" || addition.reason.trim() === "") return null;
+  if (!choicesToClose(document, sceneId).includes(addition.choice)) return null;
+  if (!Array.isArray(addition.needs) || addition.needs.length < 1 || addition.needs.length > MAX_VARIABLES) return null;
+  const declared = assistantVariables(document);
+  const seen = new Set<string>();
+  const made: EngineComparison[] = [];
+  for (const need of addition.needs) {
+    if (typeof need !== "object" || need === null || Object.keys(need).length !== 3) return null;
+    const variable = declared.find((candidate) => candidate.name === need.variable);
+    if (variable === undefined || seen.has(variable.name)) return null;
+    seen.add(variable.name);
+    const { is, value } = need;
+    if (variable.type === "int") {
+      if ((is !== "at least" && is !== "at most") || typeof value !== "number" || !Number.isSafeInteger(value)) return null;
+      // Met by every value or by none: no need at all.
+      if (is === "at least" && ((variable.min !== undefined && value <= variable.min) || (variable.max !== undefined && value > variable.max))) return null;
+      if (is === "at most" && ((variable.max !== undefined && value >= variable.max) || (variable.min !== undefined && value < variable.min))) return null;
+    } else if (variable.type === "bool") {
+      if (is !== "equal" || typeof value !== "boolean") return null;
+    } else {
+      if ((is !== "equal" && is !== "not equal") || typeof value !== "string" || variable.values?.includes(value) !== true) return null;
+      if (variable.values.length < 2) return null;
+    }
+    made.push({ field: `var.${variable.name}`, operator: NEED_OPERATORS[is as AssistantNeed["is"]], value });
+  }
+  const index = (nodeOf(document, sceneId)?.choices ?? []).findIndex((choice) => choice.id === addition.choice);
+  const [only] = made;
+  return index < 0 || only === undefined ? null : { index, engine: made.length === 1 ? only : { all: made } };
 }
 
 /** Invariant 39's form for an ending to add from `sceneId`: a label and a text that hold something, one of the three outcomes, and nothing else (no choices, no effects). */
