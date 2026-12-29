@@ -204,7 +204,7 @@ export default defineLandingPage({
       metadata: {
         title,
         description,
-        canonical,
+        canonicalUrl: canonical,
         themeColor: "#1c2250",
         icons: [{ rel: "icon", href: "/icon.png", type: "image/png" }],
         openGraph: { title, description, type: "website", url: canonical, imageUrl: `${canonical}screenshots/playtest.png`, imageWidth: 1201, imageHeight: 754 },
