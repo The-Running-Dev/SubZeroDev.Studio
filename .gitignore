@@ -4,3 +4,5 @@ out/
 # The next version the release workflow builds to check updates against.
 out-update/
 *.log
+# The download site's build folder, left behind when a build is interrupted.
+website/site/.szd-tmp-*/
