@@ -25,6 +25,7 @@ const body = `
 <header class="bar">
   <span class="mark"><img src="/icon.png" width="32" height="32" alt="">SubZeroDev Studio</span>
   <nav aria-label="Page sections">
+    <a class="guide-link" href="/docs/">Guide</a>
     <a href="#tour">Tour</a>
     <a href="#start">Getting started</a>
     <a href="#install">Install</a>
@@ -185,7 +186,7 @@ const body = `
 
   <section id="status">
     <h2>Status</h2>
-    <p>Studio is young: the current release is ${version}. There is no manual yet beyond this page and the <a href="${repository}#readme">README</a>. An AI authoring assistant is being built on the main branch and is <strong>not</strong> in this release.</p>
+    <p>Studio is young: the current release is ${version}. The <a href="/docs/">guide</a> and the <a href="${repository}#readme">README</a> cover using it. An AI authoring assistant is being built on the main branch and is <strong>not</strong> in this release.</p>
     <p>Found a problem? <a href="${repository}/issues">Open an issue</a>. Release notes are on the <a href="${repository}/releases/tag/v${version}">release page</a>.</p>
   </section>
 </main>
@@ -194,6 +195,91 @@ const body = `
 const title = "SubZeroDev Studio: an editor for SubZeroDev Game Engine campaigns";
 const description = "Edit story graphs and world maps, playtest, and balance with seeded playthroughs. A desktop app for Windows, macOS and Linux.";
 const canonical = "https://studio.subzerodev.com/";
+
+const guide = `
+<header class="bar">
+  <a class="mark" href="/"><img src="/icon.png" width="32" height="32" alt="">SubZeroDev Studio</a>
+  <nav aria-label="Page sections">
+    <a class="guide-link" href="/docs/" aria-current="page">Guide</a>
+    <a href="/#tour">Tour</a>
+    <a href="/#start">Getting started</a>
+    <a href="/#install">Install</a>
+    <a href="/#privacy">Privacy</a>
+    <a class="button small" href="/#install">Download</a>
+  </nav>
+</header>
+<main class="guide">
+  <section class="hero">
+    <p class="eyebrow">Guide &middot; version ${version}</p>
+    <h1>Using Studio</h1>
+    <p class="lead">From a new story to a balanced one. Install steps are on the <a href="/#install">front page</a>.</p>
+    <ul class="toc">
+      <li><a href="#files">Campaign files</a></li>
+      <li><a href="#story">Story graphs</a></li>
+      <li><a href="#world">World maps</a></li>
+      <li><a href="#playtest">Playtest</a></li>
+      <li><a href="#balance">Balancing</a></li>
+      <li><a href="#safety">Saving and recovery</a></li>
+    </ul>
+  </section>
+
+  <section id="files">
+    <h2>Campaign files</h2>
+    <p>A campaign is a JSON file that <a href="${engine}">SubZeroDev Game Engine</a> reads. <strong>Open campaign…</strong> loads one and asks the engine to check it; what the engine reports is listed under the toolbar. <strong>New story…</strong> takes an id (lower-case letters, digits and hyphens) and a title, and makes a story-graph campaign. <strong>File &gt; Open Recent</strong> reopens earlier files.</p>
+    <p>A campaign that includes other campaigns finds them in its own folder, by their id and version.</p>
+  </section>
+
+  <section id="story">
+    <h2>Story graphs</h2>
+    <ul>
+      <li>Edit scene text and choice labels in place, and change where a choice goes.</li>
+      <li><strong>Add scene</strong>, <strong>Remove scene</strong>, <strong>Add choice</strong> and <strong>Add ending</strong> act on what is selected in the graph.</li>
+      <li>The graph&rsquo;s layout is saved in a <kbd>.studio.json</kbd> file beside the campaign, not inside it.</li>
+    </ul>
+  </section>
+
+  <section id="world">
+    <h2>World maps</h2>
+    <p>Pick a scenario under <strong>View</strong>, then a <strong>Tool</strong>:</p>
+    <dl>
+      <dt>Place building, Place scenery</dt><dd>Choose a definition and a rotation, then click a cell.</dd>
+      <dt>Move</dt><dd>Click a placed item, then its new cell.</dd>
+      <dt>Paint terrain</dt><dd>Paint cells with a terrain the campaign offers.</dd>
+      <dt>Spawn point, Exit, Zone cells</dt><dd>Mark where play starts, where it leaves, and named areas.</dd>
+      <dt>Draw edge</dt><dd>Click the cell it starts at, then the cell it goes to.</dd>
+    </dl>
+    <p>If other scenarios use the same map, Studio names them and waits for <strong>Apply</strong>. Below the map are the campaign&rsquo;s definition tables (add, edit and remove rows) and its settings.</p>
+  </section>
+
+  <section id="playtest">
+    <h2>Playtest</h2>
+    <p><strong>Start playtest</strong> (<kbd>F5</kbd>) plays the campaign as it stands, and <kbd>Shift+F5</kbd> stops it. Choose actions as a player would; a world campaign can also <strong>Advance 1 tick</strong>. If the game is waiting on a result from a host application, Studio asks you to report how it ended. A campaign the engine cannot check cannot be played.</p>
+  </section>
+
+  <section id="balance">
+    <h2>Balancing</h2>
+    <ol>
+      <li>Open <strong>Balancing</strong>. Set <strong>Seeds</strong> (1 to 1,000) and a <strong>Step limit</strong>.</li>
+      <li>Under <strong>Moves</strong>, pick seeded random, or play a route and choose <strong>Use the current playtest as the route</strong>.</li>
+      <li><strong>Run batch</strong>. Read the minimum, median and maximum of each metric, then each run.</li>
+      <li><strong>Add target</strong> to count the runs that meet or miss a range.</li>
+      <li>Under <strong>Try a change to</strong>, give one number a new value and compare. <strong>Accept</strong> puts it in the campaign; <strong>Discard</strong> drops it.</li>
+      <li><strong>Export report</strong> writes the results to a JSON file.</li>
+    </ol>
+  </section>
+
+  <section id="safety">
+    <h2>Saving and recovery</h2>
+    <ul>
+      <li><kbd>●</kbd> in the title means unsaved changes. <kbd>(does not pass)</kbd> means the engine reports an error; you can still save.</li>
+      <li>If the file changes on disk while it is open, Studio tells you, and where your copy differs you choose <strong>Overwrite</strong> or <strong>Reload</strong>.</li>
+      <li>After a crash, Studio offers to <strong>Restore</strong> or <strong>Discard</strong> the unsaved changes.</li>
+      <li>If checks stop running, choose <strong>Retry</strong> in the banner.</li>
+    </ul>
+    <p>Found a problem? <a href="${repository}/issues">Open an issue</a>.</p>
+  </section>
+</main>
+<footer>SubZeroDev Studio by <a href="https://subzerodev.com/">SubZeroDev</a> &middot; <a href="${repository}">Source on GitHub</a></footer>`;
 
 export default defineLandingPage({
   styles: ["site/page.css"],
@@ -208,6 +294,15 @@ export default defineLandingPage({
         themeColor: "#1c2250",
         icons: [{ rel: "icon", href: "/icon.png", type: "image/png" }],
         openGraph: { title, description, type: "website", url: canonical, imageUrl: `${canonical}screenshots/playtest.png`, imageWidth: 1201, imageHeight: 754 },
+      },
+    },
+    {
+      path: "/docs/",
+      body: guide,
+      metadata: {
+        title: "Using SubZeroDev Studio",
+        description: "Campaign files, story graphs, world maps, playtesting and balancing.",
+        canonicalUrl: "https://studio.subzerodev.com/docs/",
       },
     },
   ],
