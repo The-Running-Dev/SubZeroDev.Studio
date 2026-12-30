@@ -125,3 +125,13 @@ footer { padding-block: 2rem 3rem; border-top: 1px dashed var(--line); color: va
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+
+.guide .toc { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; padding: 0; list-style: none; }
+.guide li + li { margin-top: .35rem; }
+.guide section p, .guide section li, .guide dd { max-width: 46rem; }
+a.mark { text-decoration: none; color: inherit; }
+nav a[aria-current="page"] { text-decoration: underline; }
+.guide dl { display: grid; grid-template-columns: max-content 1fr; gap: .6rem 1.5rem; }
+.guide dd { margin: 0; }
+@media (max-width: 40rem) { .guide dl { grid-template-columns: 1fr; gap: .2rem; } .guide dd { margin-bottom: .8rem; } }
+.guide .toc li + li { margin-top: 0; }
